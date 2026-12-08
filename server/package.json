@@ -1,0 +1,24 @@
+{
+  "name": "duou-server",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "setup": "node --env-file-if-exists=.env src/setup.ts",
+    "start": "node --env-file-if-exists=.env src/server.ts",
+    "pc": "node --env-file-if-exists=.env src/pc-worker.ts",
+    "check": "tsc --noEmit",
+    "test": "node --test src/*.test.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
+    "@huggingface/transformers": "^4.3.2",
+    "postgres": "^3.4.10"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}

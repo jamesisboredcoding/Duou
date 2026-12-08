@@ -1,0 +1,15 @@
+# Duou's database: `docker compose up -d` here. Only listens on this machine.
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: duou
+      POSTGRES_DB: duou
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in server/.env}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - duou-db:/var/lib/postgresql/data
+volumes:
+  duou-db:

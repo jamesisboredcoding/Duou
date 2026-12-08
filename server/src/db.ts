@@ -1,0 +1,118 @@
+// Postgres: who is calling, and everything Duou keeps per person.
+import { readFileSync } from "node:fs";
+import postgres from "postgres";
+import { hashToken, isOwner } from "./auth.ts";
+
+export interface User {
+  id: string;
+  email: string;
+  owner: boolean;
+}
+
+export interface Settings {
+  learn: boolean;
+  paused: boolean;
+  spending_limit: number;
+  permissions: Record<string, "just_do_it" | "ask_first" | "never">;
+  quiet_from: string | null; // "22:00"
+  quiet_to: string | null; // "07:00"
+  morning_brief: string | null; // "07:30", or null for off
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  learn: true,
+  paused: false,
+  spending_limit: 50,
+  permissions: {
+    "Send emails and messages": "ask_first",
+    "Pay or book things": "ask_first",
+    "Post publicly": "never",
+    "Change or delete my files": "ask_first",
+  },
+  quiet_from: "22:00",
+  quiet_to: "07:00",
+  morning_brief: "07:30",
+};
+
+let pool: postgres.Sql | undefined;
+export function sql(): postgres.Sql {
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error("Set DATABASE_URL in server/.env (see docker-compose.yml)");
+  return (pool ??= postgres(url, { onnotice: () => {} }));
+}
+
+/** Creates or updates the tables. Every statement in schema.sql is safe to repeat. */
+export async function migrate() {
+  await sql().unsafe(readFileSync(new URL("../schema.sql", import.meta.url), "utf8"));
+}
+
+/** Bearer token -> user. Tokens are looked up by hash; the owner is whoever DUOU_OWNER_EMAIL names. */
+export async function authorize(header: string | undefined): Promise<User | { status: 401; error: string }> {
+  const token = header?.match(/^Bearer (\S+)$/)?.[1];
+  if (!token) return { status: 401, error: "Sign in first" };
+  const [row] = await sql()<{ id: string; email: string }[]>`
+    update sessions s set last_used = now() from users u
+    where s.token_hash = ${hashToken(token)} and u.id = s.user_id
+    returning u.id, u.email`;
+  if (!row) return { status: 401, error: "Your sign-in expired. Sign in again." };
+  return { id: row.id, email: row.email, owner: isOwner(row.email) };
+}
+
+export async function settings(userId: string): Promise<Settings> {
+  const [row] = await sql()<{ settings: Partial<Settings> }[]>`select settings from users where id = ${userId}`;
+  return { ...DEFAULT_SETTINGS, ...(row?.settings ?? {}) };
+}
+
+export async function ownsChat(userId: string, chatId: string) {
+  const [row] = await sql()`select 1 from chats where id = ${chatId} and user_id = ${userId}`;
+  return row !== undefined;
+}
+
+export interface Memory {
+  facts: string[];
+  threads: { title: string; summary: string; loose_end: string | null; updated_at: string; kept: boolean }[];
+}
+
+/** What goes into each turn's system message. Threads older than a month fade unless kept. */
+export async function memory(userId: string): Promise<Memory> {
+  const [facts, threads] = await Promise.all([
+    sql()<{ text: string }[]>`select text from facts where user_id = ${userId} order by created_at desc limit 80`,
+    sql()<Memory["threads"]>`
+      select title, summary, loose_end, updated_at::text, kept from threads
+      where user_id = ${userId} and (kept or updated_at > now() - interval '30 days')
+      order by updated_at desc limit 12`,
+  ]);
+  return { facts: facts.map((f) => f.text), threads };
+}
+
+/** Minutes since midnight in the user's local time, from the offset their phone last sent. */
+export function localMinutes(offsetMin: number | null, now = new Date()) {
+  const m = now.getUTCHours() * 60 + now.getUTCMinutes() + (offsetMin ?? 0);
+  return ((m % 1440) + 1440) % 1440;
+}
+const hm = (s: string) => {
+  const [h, m] = s.split(":").map(Number);
+  return (h ?? 0) * 60 + (m ?? 0);
+};
+
+export function inQuietHours(s: Settings, offsetMin: number | null, now = new Date()) {
+  if (!s.quiet_from || !s.quiet_to) return false;
+  const t = localMinutes(offsetMin, now), from = hm(s.quiet_from), to = hm(s.quiet_to);
+  return from <= to ? t >= from && t < to : t >= from || t < to;
+}
+
+export const isBriefTime = (s: Settings, offsetMin: number | null, now = new Date()) =>
+  s.morning_brief !== null && localMinutes(offsetMin, now) === hm(s.morning_brief);
+
+/** Only known keys, each with the type its default has (times may be null to turn them off). */
+export function mergeSettings(current: Settings, patch: Record<string, unknown>): Settings {
+  const out = { ...current } as unknown as Record<string, unknown>;
+  for (const [k, def] of Object.entries(DEFAULT_SETTINGS)) {
+    if (!(k in patch)) continue;
+    const v = patch[k];
+    const nullable = k === "quiet_from" || k === "quiet_to" || k === "morning_brief";
+    const time = typeof v === "string" && /^\d{2}:\d{2}$/.test(v);
+    if (nullable ? v === null || time : typeof v === typeof def && v !== null) out[k] = v;
+  }
+  return out as unknown as Settings;
+}

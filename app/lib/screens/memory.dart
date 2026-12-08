@@ -1,0 +1,137 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../components.dart';
+import '../state.dart';
+import '../theme.dart';
+import 'chat.dart';
+import 'header.dart';
+
+/// Mid-term memory: past chats summed up into threads that fade unless kept.
+class MemoryScreen extends StatefulWidget {
+  const MemoryScreen({super.key});
+
+  @override
+  State<MemoryScreen> createState() => _MemoryScreenState();
+}
+
+class _MemoryScreenState extends State<MemoryScreen> {
+  String _q = '';
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: ListenableBuilder(
+          listenable: app,
+          builder: (context, _) {
+            final q = _q.toLowerCase();
+            final shown = app.threads.where((t) => '${t.title} ${t.summary}'.toLowerCase().contains(q));
+            Iterable<MemoryThread> by(ThreadStatus s) => shown.where((t) => t.status == s);
+            return Column(children: [
+              const NavBar(),
+              Expanded(child: ListView(padding: EdgeInsets.zero, children: [
+              BlueHeader(
+                title: 'On my mind',
+                sub: 'What we\'ve talked about lately. I keep each topic for a month, or for good if you ask.',
+                bottom: Container(
+                  height: 48,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(24)),
+                  child: Row(children: [
+                    const Icon(Icons.search_rounded, color: Colors.white, size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        onChanged: (v) => setState(() => _q = v),
+                        cursorColor: Colors.white,
+                        style: body(15, weight: FontWeight.w500, color: Colors.white),
+                        decoration: InputDecoration(
+                          isCollapsed: true,
+                          border: InputBorder.none,
+                          hintText: 'Search what we talked about',
+                          hintStyle: body(15, weight: FontWeight.w500, color: C.rail),
+                        ),
+                      ),
+                    ),
+                  ]),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 0, 18, 40),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  for (final (status, title) in [
+                    (ThreadStatus.open, 'Still open'),
+                    (ThreadStatus.wrapped, 'Wrapped up'),
+                    (ThreadStatus.fading, 'Fading'),
+                  ])
+                    if (by(status).isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(4, 24, 4, 12),
+                        child: Text(title, style: display(22)),
+                      ),
+                      for (final t in by(status))
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: ThreadCard(
+                            t,
+                            onKeep: () => app.keep(t).then(
+                                  (_) => context.mounted ? toast(context, 'Keeping "${t.title}" for good') : null,
+                                  onError: (Object e) => context.mounted ? toast(context, '$e') : null,
+                                ),
+                            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(chatId: t.chatId))),
+                          ),
+                        ),
+                    ],
+                  if (shown.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 32),
+                      child: Text(q.isEmpty ? 'Nothing yet. Every chat leaves a topic here.' : 'Nothing like that.', style: body(15, color: C.muted)),
+                    ),
+                  const SizedBox(height: 12),
+                  SectionCard(children: [
+                    RowTile(
+                      icon: Icons.auto_awesome_rounded,
+                      title: 'What I remember for good',
+                      subtitle: '${app.facts.length} facts, like ${app.facts.isEmpty ? 'nothing yet' : app.facts.first}',
+                      trailing: chevron,
+                      onTap: () => showFacts(context),
+                    ),
+                  ]),
+                ]),
+              ),
+            ])),
+            ]);
+          },
+        ),
+      );
+}
+
+void showFacts(BuildContext context) => showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.white,
+      showDragHandle: true,
+      builder: (_) => ListenableBuilder(
+        listenable: app,
+        builder: (context, _) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('For good', style: display(24)),
+              const SizedBox(height: 4),
+              Text('Tap one to forget it.', style: body(14, color: C.muted)),
+              const SizedBox(height: 16),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final f in app.facts) FactChip(f, onTap: () => forgetFact(context, f)),
+              ]),
+            ]),
+          ),
+        ),
+      ),
+    );
+
+Future<void> forgetFact(BuildContext context, String f) async {
+  try {
+    await app.forget(f);
+    if (context.mounted) toast(context, 'Forgot "$f"', undo: () => app.remember(f));
+  } on Exception catch (e) {
+    if (context.mounted) toast(context, '$e');
+  }
+}

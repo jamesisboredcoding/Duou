@@ -1,0 +1,238 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { decide, Forbidden, pcOnline, runTurn, type TurnRequest } from "./chat.ts";
+import { loadConfig } from "./config.ts";
+import { checkPassword, checkSignup, failed, hashPassword, hashToken, lockedOut, newToken } from "./auth.ts";
+import { authorize, mergeSettings, migrate, ownsChat, settings, sql, type User } from "./db.ts";
+import { news, startPolling } from "./news.ts";
+import { addDevice, notify } from "./push.ts";
+import { startSchedule } from "./schedule.ts";
+
+const cfg = loadConfig();
+if (!cfg.agentId || !cfg.cloudEnvId) {
+  console.error("Run `npm run setup` first.");
+  process.exit(1);
+}
+await migrate(); // fails at startup, not on the first request, if Postgres isn't reachable
+const client = new Anthropic();
+const PORT = Number(process.env.PORT ?? 8787);
+// Localhost only: the phone reaches it through `adb reverse` or your Cloudflare tunnel.
+const HOST = process.env.HOST ?? "127.0.0.1";
+
+async function readJson(req: IncomingMessage, limit = 1_000_000): Promise<Record<string, unknown>> {
+  let body = "";
+  for await (const chunk of req) {
+    body += chunk;
+    if (body.length > limit) throw new Error("That's too big to send");
+  }
+  const parsed: unknown = JSON.parse(body || "{}");
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("expected an object");
+  return parsed as Record<string, unknown>;
+}
+
+function json(res: ServerResponse, status: number, body: unknown) {
+  res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+}
+
+const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+
+async function chat(req: IncomingMessage, res: ServerResponse, user: User) {
+  // Photos are downscaled on the phone; 20 MB leaves room for a few of them and a PDF.
+  const body = await readJson(req, 20_000_000);
+  if (typeof body.message !== "string" || !body.message.trim()) return json(res, 400, { error: "message is required" });
+  if (body.chat_id != null && typeof body.chat_id !== "string") return json(res, 400, { error: "chat_id must be a string" });
+  if (body.attachments != null && !Array.isArray(body.attachments)) return json(res, 400, { error: "attachments must be a list" });
+
+  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+  const ac = new AbortController();
+  // Cloudflare cuts responses that stay silent ~100 s; long tasks can, so send an SSE comment now and then.
+  const ping = setInterval(() => !res.destroyed && res.write(": ping\n\n"), 25_000);
+  res.on("close", () => {
+    clearInterval(ping);
+    ac.abort();
+  });
+  let chatId = typeof body.chat_id === "string" ? body.chat_id : "";
+  const send = (e: Record<string, unknown>) => {
+    if (e.type === "chat") chatId = String(e.chat_id);
+    if (!res.destroyed && !res.writableEnded) res.write(`data: ${JSON.stringify(e)}\n\n`);
+  };
+  try {
+    const headline = await runTurn(client, cfg, user, body as unknown as TurnRequest, send, ac.signal);
+    // Phone left mid-task (app closed, screen locked): tell it the result.
+    if (ac.signal.aborted && headline) void notify(user.id, "Duou finished", headline, { kind: "done", chat_id: chatId });
+    // Seen live, so it isn't news on Home: "done while you were away" is only what finished after the phone left.
+    else await sql()`update users set last_seen = now() where id = ${user.id}`.catch(() => {});
+  } catch (e) {
+    console.error(e);
+    send({
+      type: "error",
+      message:
+        e instanceof Forbidden ? e.message
+        : e instanceof Anthropic.APIError ? `Claude API error (${e.status})`
+        : e instanceof Error && e.message.startsWith("I can read") ? e.message
+        : "Something broke on the server.",
+    });
+    send({ type: "done" });
+  }
+  res.end();
+}
+
+/** Home: loose ends to pick up, what finished since you last looked, and news. */
+async function home(user: User) {
+  const [open, done, feed, online] = await Promise.all([
+    sql()`select chat_id, title, loose_end, updated_at from threads
+      where user_id = ${user.id} and loose_end is not null and updated_at > now() - interval '14 days'
+      order by updated_at desc limit 3`,
+    sql()<{ chat_id: string; prompt: string; answer: { done?: string; headline?: string }; created_at: string }[]>`
+      select t.chat_id, t.prompt, t.answer, t.created_at from turns t join users u on u.id = t.user_id
+      where t.user_id = ${user.id} and t.answer is not null
+        and t.created_at > coalesce(u.last_seen, now() - interval '1 day')
+      order by t.created_at desc limit 10`,
+    news(user.id),
+    user.owner ? pcOnline(client, cfg) : false,
+  ]);
+  await sql()`update users set last_seen = now() where id = ${user.id}`;
+  return {
+    open: [...open],
+    done: done.map((t) => ({ chat_id: t.chat_id, done: t.answer.done ?? t.prompt, headline: t.answer.headline ?? "", at: t.created_at })),
+    news: feed.matches.slice(0, 4),
+    pc_online: online,
+  };
+}
+
+async function exportAll(user: User) {
+  const id = user.id;
+  const [[profile], facts, chats, turns, threads, reminders, feeds, interests, news_matches] = await Promise.all([
+    sql()`select email, settings, created_at from users where id = ${id}`,
+    sql()`select text, created_at from facts where user_id = ${id}`,
+    sql()`select id, "where", model, title, created_at from chats where user_id = ${id}`,
+    sql()`select chat_id, prompt, answer, steps, created_at from turns where user_id = ${id} order by id`,
+    sql()`select chat_id, title, summary, loose_end, kept, updated_at from threads where user_id = ${id}`,
+    sql()`select at, title, sent from reminders where user_id = ${id}`,
+    sql()`select url from feeds where user_id = ${id}`,
+    sql()`select topic, created_at from interests where user_id = ${id}`,
+    sql()`select item_id, topic, reason, created_at from news_matches where user_id = ${id}`,
+  ]);
+  return { exported_at: new Date().toISOString(), profile, facts, chats, turns, threads, reminders, feeds, interests, news_matches };
+}
+
+async function signIn(res: ServerResponse, userId: string) {
+  const token = newToken();
+  await sql()`insert into sessions (token_hash, user_id) values (${hashToken(token)}, ${userId})`;
+  return json(res, 200, { token });
+}
+
+const route = async (req: IncomingMessage, res: ServerResponse) => {
+  const { method } = req;
+  const url = new URL(req.url ?? "/", "http://x");
+  if (method === "GET" && url.pathname === "/health") return json(res, 200, { ok: true });
+
+  if (method === "POST" && url.pathname === "/auth/signup") {
+    const b = await readJson(req);
+    const problem = checkSignup(b.email, b.password);
+    if (problem) return json(res, 400, { error: problem });
+    const email = (b.email as string).toLowerCase();
+    const [u] = await sql()<{ id: string }[]>`insert into users (email, password_hash)
+      values (${email}, ${await hashPassword(b.password as string)}) on conflict (email) do nothing returning id`;
+    if (!u) return json(res, 409, { error: "There's already an account for that email. Sign in instead." });
+    return signIn(res, u.id);
+  }
+  if (method === "POST" && url.pathname === "/auth/login") {
+    const b = await readJson(req);
+    const email = String(b.email ?? "").toLowerCase();
+    if (lockedOut(email)) return json(res, 429, { error: "Too many tries. Wait 15 minutes." });
+    const [u] = await sql()<{ id: string; password_hash: string }[]>`select id, password_hash from users where email = ${email}`;
+    if (!u || !(await checkPassword(String(b.password ?? ""), u.password_hash))) {
+      failed(email);
+      return json(res, 401, { error: "Wrong email or password" });
+    }
+    return signIn(res, u.id);
+  }
+
+  const user = await authorize(req.headers.authorization);
+  if ("status" in user) return json(res, user.status, { error: user.error });
+
+  if (method === "POST" && url.pathname === "/chat") return chat(req, res, user);
+  if (method === "POST" && url.pathname === "/auth/logout") {
+    const device = str((await readJson(req)).device);
+    await sql()`delete from sessions where token_hash = ${hashToken(req.headers.authorization!.slice(7))}`;
+    if (device) await sql()`delete from devices where token = ${device} and user_id = ${user.id}`;
+    return json(res, 200, { ok: true });
+  }
+
+  if (method === "GET" && url.pathname === "/me") {
+    const online = user.owner && (await pcOnline(client, cfg));
+    return json(res, 200, { email: user.email, owner: user.owner, settings: await settings(user.id), pc_online: online });
+  }
+  if (method === "PUT" && url.pathname === "/settings") {
+    const merged = mergeSettings(await settings(user.id), await readJson(req));
+    await sql()`update users set settings = ${sql().json(merged as never)} where id = ${user.id}`;
+    return json(res, 200, merged);
+  }
+  if (method === "GET" && url.pathname === "/home") return json(res, 200, await home(user));
+  if (method === "GET" && url.pathname === "/news") return json(res, 200, await news(user.id));
+
+  if (method === "GET" && url.pathname === "/memory") {
+    const [facts, threads] = await Promise.all([
+      sql()`select text, created_at from facts where user_id = ${user.id} order by created_at desc`,
+      sql()`select chat_id, title, summary, loose_end, kept, updated_at from threads
+        where user_id = ${user.id} order by updated_at desc limit 100`,
+    ]);
+    return json(res, 200, { facts, threads });
+  }
+  if (url.pathname === "/facts" && (method === "POST" || method === "DELETE")) {
+    const text = str((await readJson(req)).text)?.trim();
+    if (!text) return json(res, 400, { error: "text is required" });
+    if (method === "POST") await sql()`insert into facts (user_id, text) values (${user.id}, ${text}) on conflict do nothing`;
+    else await sql()`delete from facts where user_id = ${user.id} and text = ${text}`;
+    return json(res, 200, { ok: true });
+  }
+  if (method === "PATCH" && url.pathname === "/threads") {
+    const b = await readJson(req);
+    const chatId = str(b.chat_id);
+    if (!chatId || typeof b.kept !== "boolean") return json(res, 400, { error: "chat_id and kept are required" });
+    await sql()`update threads set kept = ${b.kept} where chat_id = ${chatId} and user_id = ${user.id}`;
+    return json(res, 200, { ok: true });
+  }
+
+  const chatPath = url.pathname.match(/^\/chats\/([\w-]+)$/);
+  if (method === "GET" && chatPath) {
+    if (!(await ownsChat(user.id, chatPath[1]!))) return json(res, 404, { error: "No such chat" });
+    const turns = await sql()`select prompt, answer, steps, created_at from turns where chat_id = ${chatPath[1]!} order by id`;
+    return json(res, 200, { turns });
+  }
+
+  if (method === "POST" && url.pathname === "/approve") {
+    const b = await readJson(req);
+    const chatId = str(b.chat_id), id = str(b.id);
+    if (!chatId || !id) return json(res, 400, { error: "chat_id and id are required" });
+    if (!(await ownsChat(user.id, chatId))) return json(res, 404, { error: "Nothing waiting on that" });
+    return decide(chatId, id, b.allow === true) ? json(res, 200, { ok: true }) : json(res, 404, { error: "Nothing waiting on that" });
+  }
+  if (method === "POST" && url.pathname === "/device") {
+    const token = str((await readJson(req)).token);
+    if (!token || token.length > 4096) return json(res, 400, { error: "token is required" });
+    await addDevice(user.id, token);
+    return json(res, 200, { ok: true });
+  }
+  if (method === "GET" && url.pathname === "/export") return json(res, 200, await exportAll(user));
+  if (method === "DELETE" && url.pathname === "/account") {
+    // Every table cascades from users. Managed Agents sessions stay in the Claude Console until deleted there.
+    await sql()`delete from users where id = ${user.id}`;
+    return json(res, 200, { ok: true });
+  }
+
+  json(res, 404, { error: "Not found" });
+};
+
+createServer(async (req, res) => {
+  try {
+    await route(req, res);
+  } catch (e) {
+    console.error(e);
+    if (!res.headersSent) json(res, 400, { error: e instanceof Error ? e.message : "Bad request" });
+    else res.end();
+  }
+}).listen(PORT, HOST, () => console.log(`Duou server on http://${HOST}:${PORT}`));
+startPolling(client);
+startSchedule();

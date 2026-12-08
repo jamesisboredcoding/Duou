@@ -1,0 +1,308 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:geolocator/geolocator.dart';
+
+import 'blocks.dart';
+
+/// What happens during one turn, from the server or the fake brain.
+sealed class AiEvent {
+  const AiEvent();
+}
+
+class ChatStarted extends AiEvent {
+  const ChatStarted(this.chatId, this.where);
+  final String? chatId;
+
+  /// pc, cloud or fake.
+  final String where;
+}
+
+class StepEvent extends AiEvent {
+  const StepEvent(this.label, {this.code});
+  final String label;
+  final String? code;
+}
+
+class ApprovalEvent extends AiEvent {
+  const ApprovalEvent(this.id, this.title, this.detail);
+  final String id, title, detail;
+}
+
+class AnswerEvent extends AiEvent {
+  const AnswerEvent(this.answer);
+  final Answer answer;
+}
+
+class ErrorEvent extends AiEvent {
+  const ErrorEvent(this.message);
+  final String message;
+}
+
+/// A photo or file picked for the next message.
+class Picked {
+  const Picked(this.name, this.meta, this.mime, this.bytes, {this.photo = false});
+  final String name, meta, mime;
+  final Uint8List bytes;
+  final bool photo;
+}
+
+class ApiError implements Exception {
+  const ApiError(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+typedef NewsItem = ({String title, String link, String source, String topic, String reason});
+typedef HomeData = ({
+  List<({String chatId, String title, String looseEnd})> open,
+  List<({String chatId, String done, String headline})> done,
+  List<NewsItem> news,
+});
+typedef PastTurn = ({String prompt, Answer? answer, List<String> steps});
+
+/// Talks to the Duou server. Swap the global [ai] for a fake in tests.
+class DuouApi {
+  static const base = String.fromEnvironment('DUOU_API', defaultValue: 'http://127.0.0.1:8787');
+  final _http = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+  final _store = const FlutterSecureStorage();
+  String? _token;
+
+  /// Flips to false when the server stops accepting this phone's sign-in.
+  final signedIn = ValueNotifier(false);
+
+  /// Reads a saved sign-in from the phone's keystore.
+  Future<bool> restore() async {
+    _token = await _store.read(key: 'token');
+    return signedIn.value = _token != null;
+  }
+
+  Future<void> signIn(String email, String password, {bool create = false}) async {
+    final r = await _call('POST', create ? '/auth/signup' : '/auth/login', {'email': email.trim(), 'password': password});
+    _token = '${r['token']}';
+    await _store.write(key: 'token', value: _token);
+    signedIn.value = true;
+  }
+
+  /// This phone's push token, so signing out also stops that account's notifications here.
+  String? device;
+
+  Future<void> registerDevice(String token) => _call('POST', '/device', {'token': device = token});
+
+  Future<void> signOut() async {
+    try {
+      await _call('POST', '/auth/logout', {'device': device});
+    } on Exception {
+      // Signing out locally is what matters.
+    }
+    await _forget();
+  }
+
+  Future<void> _forget() async {
+    _token = null;
+    await _store.delete(key: 'token');
+    signedIn.value = false;
+  }
+
+  Future<HttpClientResponse> _send(String method, String path, [Object? body]) async {
+    final req = await _http.openUrl(method, Uri.parse('$base$path'));
+    req.headers.contentType = ContentType.json;
+    if (_token != null) req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_token');
+    if (body != null) req.add(utf8.encode(jsonEncode(body)));
+    return req.close();
+  }
+
+  /// JSON in, JSON out. Throws [ApiError] with a message fit for the screen.
+  Future<Map<String, dynamic>> _call(String method, String path, [Object? body]) async {
+    final HttpClientResponse res;
+    try {
+      res = await _send(method, path, body);
+    } on IOException {
+      throw const ApiError('Can\'t reach the Duou server. Is it running?');
+    }
+    final text = await res.transform(utf8.decoder).join();
+    final json = text.isEmpty ? <String, dynamic>{} : jsonDecode(text);
+    if (res.statusCode == 401 && _token != null) await _forget();
+    if (res.statusCode >= 400) throw ApiError(json is Map && json['error'] is String ? json['error'] as String : 'Server said ${res.statusCode}');
+    return json as Map<String, dynamic>;
+  }
+
+  Stream<AiEvent> chat(String message, {String? chatId, List<Picked> attachments = const []}) async* {
+    final HttpClientResponse res;
+    try {
+      res = await _send('POST', '/chat', {
+        'chat_id': chatId,
+        'message': message,
+        'attachments': [for (final a in attachments) {'name': a.name, 'media_type': a.mime, 'data': base64Encode(a.bytes)}],
+        'context': await _context(),
+      });
+    } on IOException {
+      yield const ErrorEvent('Can\'t reach the Duou server. Is it running?');
+      return;
+    }
+    if (res.statusCode != 200) {
+      final body = await res.transform(utf8.decoder).join();
+      if (res.statusCode == 401) await _forget();
+      final msg = (jsonDecode(body.isEmpty ? '{}' : body) as Map)['error'];
+      yield ErrorEvent(msg is String ? msg : 'Server said ${res.statusCode}');
+      return;
+    }
+    await for (final line in res.transform(utf8.decoder).transform(const LineSplitter())) {
+      if (!line.startsWith('data: ')) continue;
+      final e = parseEvent(jsonDecode(line.substring(6)) as Map<String, dynamic>);
+      if (e != null) yield e;
+    }
+  }
+
+  Future<Map<String, dynamic>> me() => _call('GET', '/me');
+  Future<Map<String, dynamic>> memory() => _call('GET', '/memory');
+  Future<Map<String, dynamic>> saveSettings(Map<String, dynamic> patch) => _call('PUT', '/settings', patch);
+  Future<void> forget(String fact) => _call('DELETE', '/facts', {'text': fact});
+  Future<void> remember(String fact) => _call('POST', '/facts', {'text': fact});
+  Future<void> keepThread(String chatId) => _call('PATCH', '/threads', {'chat_id': chatId, 'kept': true});
+  Future<String> export() async => const JsonEncoder.withIndent('  ').convert(await _call('GET', '/export'));
+  Future<void> deleteAccount() async {
+    await _call('DELETE', '/account');
+    await _forget();
+  }
+
+  /// Unanswered after a few minutes, the server counts it as a no.
+  Future<void> approve(String chatId, String id, bool allow) => _call('POST', '/approve', {'chat_id': chatId, 'id': id, 'allow': allow});
+
+  Future<List<PastTurn>> history(String chatId) async {
+    final r = await _call('GET', '/chats/$chatId');
+    return [
+      for (final t in (r['turns'] as List).cast<Map<String, dynamic>>())
+        (
+          prompt: _s(t['prompt']),
+          answer: t['answer'] is Map<String, dynamic> ? answerFromJson(t['answer'] as Map<String, dynamic>) : null,
+          steps: [for (final s in (t['steps'] as List? ?? const [])) '$s'],
+        ),
+    ];
+  }
+
+  Future<HomeData> home() async {
+    final r = await _call('GET', '/home');
+    List<Map<String, dynamic>> list(String k) => (r[k] as List? ?? const []).cast<Map<String, dynamic>>();
+    return (
+      open: [for (final t in list('open')) (chatId: _s(t['chat_id']), title: _s(t['title']), looseEnd: _s(t['loose_end']))],
+      done: [for (final t in list('done')) (chatId: _s(t['chat_id']), done: _s(t['done']), headline: _s(t['headline']))],
+      news: [for (final m in list('news')) _news(m)],
+    );
+  }
+
+  static NewsItem _news(Map<String, dynamic> m) =>
+      (title: _s(m['title']), link: _s(m['link']), source: _s(m['source']), topic: _s(m['topic']), reason: _s(m['reason']));
+
+  Future<Map<String, Object?>> _context() async {
+    final now = DateTime.now(), off = now.timeZoneOffset;
+    final sign = off.isNegative ? '-' : '+';
+    final hh = off.inHours.abs().toString().padLeft(2, '0'), mm = (off.inMinutes.abs() % 60).toString().padLeft(2, '0');
+    final pos = await _where();
+    return {
+      'now': '${now.toIso8601String().split('.').first}$sign$hh:$mm',
+      'timezone': now.timeZoneName,
+      if (pos != null) 'location': {'lat': pos.latitude, 'lon': pos.longitude, 'accuracy_m': pos.accuracy.round()},
+    };
+  }
+
+  Position? _pos;
+  DateTime? _posAt;
+
+  /// The phone's position, at most 10 minutes old. Null if location is off or refused; asks once.
+  Future<Position?> _where() async {
+    if (_pos != null && DateTime.now().difference(_posAt!) < const Duration(minutes: 10)) return _pos;
+    try {
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
+      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) return null;
+      Position? p;
+      try {
+        p = await Geolocator.getCurrentPosition(
+            locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium, timeLimit: Duration(seconds: 4)));
+      } on Exception {
+        p = await Geolocator.getLastKnownPosition(); // timed out indoors, or location services off
+      }
+      if (p != null) {
+        _pos = p;
+        _posAt = DateTime.now();
+      }
+      return _pos;
+    } on Exception {
+      return _pos;
+    }
+  }
+}
+
+DuouApi ai = DuouApi();
+
+String _s(Object? v) => v is String ? v : (v?.toString() ?? '');
+String? _o(Object? v) => v is String && v.isNotEmpty ? v : null;
+
+AiEvent? parseEvent(Map<String, dynamic> m) => switch (m['type']) {
+      'chat' => ChatStarted(_o(m['chat_id']), _s(m['where'])),
+      'step' => StepEvent(_s(m['label']), code: _o(m['code'])),
+      'approval' => ApprovalEvent(_s(m['id']), _s(m['title']), _s(m['detail'])),
+      'answer' => AnswerEvent(answerFromJson(m)),
+      'error' => ErrorEvent(_s(m['message'])),
+      _ => null,
+    };
+
+Answer answerFromJson(Map<String, dynamic> m) {
+  final thread = m['thread'];
+  return Answer(
+    done: _o(m['done']) ?? 'Done',
+    headline: _s(m['headline']),
+    mood: Mood.values.asNameMap()[m['mood']] ?? (_s(m['headline']).trim().endsWith('?') ? Mood.question : Mood.neutral),
+    recall: _o(m['recall']),
+    blocks: [
+      if (m['blocks'] case final List bs)
+        for (final b in bs.whereType<Map<String, dynamic>>()) ?blockFromJson(b),
+    ],
+    thread: thread is Map<String, dynamic> && _o(thread['title']) != null
+        ? (_s(thread['title']), _s(thread['summary']), _o(thread['loose_end']))
+        : null,
+  );
+}
+
+Block? blockFromJson(Map<String, dynamic> j) {
+  List<Map<String, dynamic>> list(Object? v) => v is List ? v.whereType<Map<String, dynamic>>().toList() : const [];
+  return switch (j['type']) {
+    'text' => TextBlock(_s(j['text'])),
+    'steps' => StepsBlock([
+        for (final x in list(j['steps']))
+          StepData(_s(x['time']), _s(x['title']),
+              detail: _o(x['detail']), kind: StepKind.values.asNameMap()[x['kind']] ?? StepKind.stop, line: _o(x['line'])),
+      ]),
+    'rows' => RowsBlock([
+        for (final x in list(j['rows']))
+          RowData(RowIcon.values.asNameMap()[x['icon']] ?? RowIcon.star, _s(x['title']), _s(x['subtitle']),
+              value: _o(x['value']), button: _o(x['button'])),
+      ]),
+    'table' => TableBlock(_s(j['title']), [
+        for (final x in list(j['rows']))
+          GradeRow(_s(x['label']), _s(x['values']), _s(x['total']), isNew: x['highlight'] == true),
+      ]),
+    'stat' => StatBlock(_s(j['label']), _s(j['value']), _s(j['note'])),
+    'reminder' => ReminderBlock(_s(j['month']), _s(j['day']), _s(j['title']), _s(j['subtitle'])),
+    'actions' => ActionsBlock([
+        for (final x in list(j['actions']))
+          ActionData(_s(x['label']),
+              kind: switch (x['kind']) {
+                'primary' => ActionKind.primary,
+                'needs_you' => ActionKind.needsYou,
+                _ => ActionKind.secondary,
+              },
+              send: _o(x['send'])),
+      ]),
+    'learned' => _o(j['fact']) == null ? null : LearnedBlock(_s(j['fact'])),
+    'sources' => SourcesBlock([
+        for (final x in list(j['sources']))
+          if (_o(x['name']) case final name?) (name[0].toUpperCase(), name, _s(x['meta'])),
+      ]),
+    _ => null,
+  };
+}
