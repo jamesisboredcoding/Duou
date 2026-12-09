@@ -159,3 +159,10 @@ cd app && flutter analyze && flutter test
 ## Status
 
 Early, and built for one person and a few friends. Expect rough edges.
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md). Use it, run it, change it and share it for any noncommercial purpose:
+yourself, friends, family, research, schools and nonprofits. You can't sell it or use it for a business without
+permission, and copies and changed versions have to keep the `Required Notice:` line naming the author. Want to use
+it commercially? Open an issue and ask.
