@@ -19,6 +19,16 @@ create table if not exists sessions (
   last_used timestamptz not null default now()
 );
 
+-- Duou's own know-how: how it got things done (a site's login flow, an API's quirks), kept per account
+-- and apart from what it knows about the person, so the next run follows the method instead of rediscovering it.
+create table if not exists know_how (
+  user_id uuid not null references users on delete cascade,
+  topic text not null,
+  how text not null,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, topic)
+);
+
 create table if not exists facts (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references users on delete cascade,

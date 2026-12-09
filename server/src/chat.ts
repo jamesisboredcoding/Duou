@@ -208,7 +208,8 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
     send({ type: "step", label, code });
   };
   const exec = async (call: Call) => {
-    const filled = { ...call, input: fill(call.input, vault) };
+    // Know-how is kept, so it stays in placeholders: a filled-in value would outlive the turn it was hidden in.
+    const filled = call.name === "save_know_how" ? call : { ...call, input: fill(call.input, vault) };
     if (call.name === "show_answer") out.answer = filled.input as Record<string, unknown>;
     const r = await runTool(client, user, chat.id, filled, send, signal, step);
     return { id: call.id, text: scrub(r.text, vault), error: r.error };
@@ -311,6 +312,22 @@ async function runTool(
           send({ type: "phone", id: call.id, ...input });
         });
         return { text: r.text || (r.ok ? "Done." : "Failed."), error: !r.ok };
+      }
+      case "save_know_how": {
+        const topic = str(input.topic).trim().slice(0, 120), how = str(input.how).trim();
+        if (!topic || !how) return { text: "topic and how are required", error: true };
+        if (how.length > 8000) return { text: "Keep it under 8000 characters: put long scripts in a file in your home directory and point to it.", error: true };
+        await sql()`insert into know_how (user_id, topic, how) values (${user.id}, ${topic}, ${how})
+          on conflict (user_id, topic) do update set how = excluded.how, updated_at = now()`;
+        step(`Noted how to ${clip(topic, 40)}`);
+        return { text: "Saved.", error: false };
+      }
+      case "recall_know_how": {
+        const [k] = await sql()<{ how: string; updated_at: Date }[]>`
+          select how, updated_at from know_how where user_id = ${user.id} and lower(topic) = lower(${str(input.topic).trim()})`;
+        if (!k) return { text: "No know-how with that topic. Check the exact topic in the context block.", error: true };
+        step(`Following what worked before for ${clip(str(input.topic), 36)}`);
+        return { text: `Saved ${k.updated_at.toISOString().slice(0, 10)}:\n${k.how}`, error: false };
       }
       case "show_answer":
         return { text: "Shown to the user.", error: false };
@@ -459,6 +476,7 @@ export function contextText(ctx: PhoneContext = {}, mem: Memory = { facts: [], t
     );
   }
   if (mem.facts.length) lines.push("", "Things you remember for good:", ...mem.facts.map((f) => `- ${f}`));
+  if (mem.know_how?.length) lines.push("", "Your know-how (read one with recall_know_how before redoing that kind of task):", ...mem.know_how.map((t) => `- ${t}`));
   if (mem.threads.length) {
     lines.push(
       "",

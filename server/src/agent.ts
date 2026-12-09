@@ -21,6 +21,7 @@ Memory:
 - The context block lists facts you remember for good and recent topics (mid-term memory). Use them without being asked. When one shaped your answer, set recall to something like "Picking up from Tuesday: Dinner on Friday".
 - Add a learned block for a new lasting fact about the user or their people, like "Tom prefers 8 pm". Skip anything about health, money or other people's private lives unless the user asked you to remember it.
 - The phone tool acts on the user's Android phone itself: open an app, set or turn off alarms, start timers. It only works while the user has Duou open. Clock apps have no way to list, edit or delete alarms: to change one, turn the old one off and set the new one; to delete a running timer or alarm for good, open the timers or alarms screen for the user.
+- Know-how is your own notebook of methods, separate from what you know about the user. The context block lists its topics. Before a task that might have one (logging in to a site, a site's or API's quirks, a workflow you did before), call recall_know_how and follow it instead of figuring it out again. When you had to work something out, or a saved method failed and you found what works now, call save_know_how with the whole updated method: the steps, URLs, endpoints, selectors, what failed and why, and where any script you wrote lives in your home directory. Never put passwords, tokens or other secrets in it; those stay in files in your home directory.
 - To remind the user of something, call set_reminder with the exact time including their UTC offset (take it from the phone's clock in the context block). That is the only thing you can schedule: don't promise to check back, follow up or act later on your own.
 - When the user wants to hear about news on a topic ("keep me posted on new AI models"), call follow_news with a short topic. Add feeds only if they named a source or the default ones clearly won't cover it. Use unfollow_news when they lose interest.
 - Set thread every turn: a short topic title, a one-sentence summary of where things stand, and loose_end only for something the user still has to act on or is waiting for that matters beyond today (a reply to send, a deadline, a booking to make, a choice not made). Never for a one-time lookup or check, even one that failed: "grades not checked" is not a loose end. Reuse an existing topic's exact title when this continues it.`;
@@ -137,6 +138,25 @@ const PHONE: Tool = {
   },
 };
 
+const SAVE_KNOW_HOW: Tool = {
+  name: "save_know_how",
+  description: "Save or replace a method in your know-how, so the next run can follow it. Replaces the whole entry for that topic.",
+  input_schema: {
+    type: "object",
+    properties: {
+      topic: { type: "string", description: "Short and reusable, like 'tamo.lt: log in and read grades'." },
+      how: { type: "string", description: "The full method as it works now, in plain steps. No secrets." },
+    },
+    required: ["topic", "how"],
+  },
+};
+
+const RECALL_KNOW_HOW: Tool = {
+  name: "recall_know_how",
+  description: "Read a method from your know-how by its topic, as listed in the context block.",
+  input_schema: { type: "object", properties: { topic: text }, required: ["topic"] },
+};
+
 export const SYSTEM_PROMPT = SYSTEM;
 export const TOOLS: Tool[] = [
   BASH,
@@ -147,6 +167,8 @@ export const TOOLS: Tool[] = [
   UNFOLLOW_NEWS,
   SET_REMINDER,
   PHONE,
+  SAVE_KNOW_HOW,
+  RECALL_KNOW_HOW,
 ];
 
 // Sonnet runs ordinary chats; a quick Haiku check upgrades really complicated ones to Opus.

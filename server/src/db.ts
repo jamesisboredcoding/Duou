@@ -79,18 +79,21 @@ export async function ownsChat(userId: string, chatId: string) {
 export interface Memory {
   facts: string[];
   threads: { title: string; summary: string; loose_end: string | null; updated_at: string; kept: boolean }[];
+  /** Topics of Duou's own know-how; the methods themselves are read with recall_know_how. */
+  know_how?: string[];
 }
 
 /** What goes into each turn's system message. Threads older than a month fade unless kept. */
 export async function memory(userId: string): Promise<Memory> {
-  const [facts, threads] = await Promise.all([
+  const [facts, threads, know] = await Promise.all([
     sql()<{ text: string }[]>`select text from facts where user_id = ${userId} order by created_at desc limit 80`,
     sql()<Memory["threads"]>`
       select title, summary, loose_end, updated_at::text, kept from threads
       where user_id = ${userId} and (kept or updated_at > now() - interval '30 days')
       order by updated_at desc limit 12`,
+    sql()<{ topic: string }[]>`select topic from know_how where user_id = ${userId} order by updated_at desc limit 100`,
   ]);
-  return { facts: facts.map((f) => f.text), threads };
+  return { facts: facts.map((f) => f.text), threads, know_how: know.map((k) => k.topic) };
 }
 
 /** Minutes since midnight in the user's local time, from the offset their phone last sent. */

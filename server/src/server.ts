@@ -108,7 +108,7 @@ async function home(user: User) {
 
 async function exportAll(user: User) {
   const id = user.id;
-  const [[profile], facts, chats, turns, threads, reminders, feeds, interests, news_matches] = await Promise.all([
+  const [[profile], facts, chats, turns, threads, reminders, feeds, interests, news_matches, know_how] = await Promise.all([
     sql()`select email, settings, created_at from users where id = ${id}`,
     sql()`select text, created_at from facts where user_id = ${id}`,
     sql()`select id, "where", model, title, created_at from chats where user_id = ${id}`,
@@ -118,8 +118,9 @@ async function exportAll(user: User) {
     sql()`select url from feeds where user_id = ${id}`,
     sql()`select topic, created_at from interests where user_id = ${id}`,
     sql()`select item_id, topic, reason, created_at from news_matches where user_id = ${id}`,
+    sql()`select topic, how, updated_at from know_how where user_id = ${id}`,
   ]);
-  return { exported_at: new Date().toISOString(), profile, facts, chats, turns, threads, reminders, feeds, interests, news_matches };
+  return { exported_at: new Date().toISOString(), profile, facts, chats, turns, threads, reminders, feeds, interests, news_matches, know_how };
 }
 
 async function signIn(res: ServerResponse, userId: string) {

@@ -44,6 +44,7 @@ test("context has local weekday and location", () => {
   assert.match(t, /Tuesday/);
   assert.match(t, /54\.68720, 25\.27970 \(within about 30 m\)/);
   assert.match(contextText({}), /location: unknown/);
+  assert.match(contextText({}, { facts: [], threads: [], know_how: ["tamo.lt: log in and read grades"] }), /know-how[^]*- tamo\.lt: log in/);
   const hidden = contextText({ location: { lat: 54.6872, lon: 25.2797 } }, undefined, undefined, true);
   assert.match(hidden, /&location&/);
   assert.doesNotMatch(hidden, /54\.68/);
