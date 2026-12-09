@@ -1,17 +1,12 @@
-# duou
+# Duou app
 
-A new Flutter project.
+The Flutter app for [Duou](../README.md). It talks to your Duou server; see the main README to set that up.
 
-## Getting Started
+```sh
+./dev.sh               # run on the plugged-in phone, hot reload on every save
+./dev.sh apk           # release APK, copied to the phone's Download folder
+./dev.sh apk debug     # debug APK for phones that block USB installs, then ./dev.sh attach
+DUOU_API=https://duou.yourdomain.com ./dev.sh apk   # reach the server through a tunnel instead of USB
+```
 
-This project is a starting point for a Flutter application.
-
-A few resources to get you started if this is your first Flutter project:
-
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+`flutter analyze` and `flutter test` check it. Tests run against `test/fake_api.dart`, never a real server.
