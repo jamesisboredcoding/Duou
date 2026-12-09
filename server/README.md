@@ -48,9 +48,11 @@ card in the chat, on Home, or a notification); no answer in 5 minutes means no.
   Duou's tools reach it as an MCP server at `/mcp/<per-turn token>` on this port; Claude Code's own Bash and file
   tools are off, so commands still run in the sandbox. Turns with photos or files use the API key. Other accounts
   never use it: a personal subscription is for its owner.
-- **GPT**: set `OPENAI_API_KEY` and `OPENAI_MODEL`. GPT never sees the phone's coordinates: it writes `&location&`,
-  `&location.lat&` or `&location.lon&` in tool calls, the server fills them in, and scrubs them back out of tool
-  results (`src/vault.ts`; nested secrets like `&billing.card.number&` work the same way once there is a place to keep them).
+- **GPT**: set `OPENAI_API_KEY` and `OPENAI_MODEL`.
+
+No model, Claude or GPT, sees the phone's coordinates: it writes `&location&`, `&location.lat&` or `&location.lon&` in
+tool calls, the server fills them in, and scrubs them back out of tool results (`src/vault.ts`; nested secrets like
+`&billing.card.number&` work the same way once there is a place to keep them).
 
 A chat stays on the model family it started with. The small background jobs (picking Sonnet or Opus, the Home brief,
 the news filter) run on Haiku unless the owner moves them to GPT in Settings → Advanced (`OPENAI_SMALL_MODEL`, or

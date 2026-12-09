@@ -198,9 +198,9 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
   let cliCents = 0;
   // Only the owner's chats run on the owner's subscription. Claude Code here takes text only, so files go through the API.
   const viaCli = !gpt && prefs.brain === "claude_subscription" && user.owner && !files.length;
-  // GPT never sees the phone's position: it writes &location& and the tools fill it in.
-  const vault = locationVault(gpt ? req.context?.location : undefined);
-  const context = `<context>\n${contextText(req.context, mem, prefs, gpt)}\n</context>`;
+  // No model sees the phone's position: it writes &location& and the tools fill it in.
+  const vault = locationVault(req.context?.location);
+  const context = `<context>\n${contextText(req.context, mem, prefs)}\n</context>`;
   const steps: string[] = [];
   const out = { answer: null as Record<string, unknown> | null, text: "" };
   let failed = false;
@@ -460,16 +460,14 @@ function weekday(iso?: string) {
 const PERMISSION_TEXT = { just_do_it: "do it without asking", ask_first: "ask first (confirm on the call, or ask in your answer)", never: "never do it" };
 
 /** The per-turn context block: the time and place, the user's rules, and what Duou remembers. */
-export function contextText(ctx: PhoneContext = {}, mem: Memory = { facts: [], threads: [] }, prefs?: Settings, hideLocation = false) {
+export function contextText(ctx: PhoneContext = {}, mem: Memory = { facts: [], threads: [] }, prefs?: Settings) {
   const lines = [
     `Now on the user's phone: ${ctx.now ?? new Date().toISOString()}${ctx.timezone ? ` (${ctx.timezone})` : ""}, ${weekday(ctx.now)}.`,
   ];
   const loc = ctx.location;
   lines.push(
-    typeof loc?.lat === "number" && typeof loc.lon === "number" && hideLocation
+    typeof loc?.lat === "number" && typeof loc.lon === "number"
       ? "User's location: known but kept from you. Write &location& (\"lat,lon\"), &location.lat& or &location.lon& in a tool call and it is filled in before it runs; tool results show the same placeholders. Reverse-geocode with nominatim.openstreetmap.org if you need the place."
-      : typeof loc?.lat === "number" && typeof loc.lon === "number"
-      ? `User's location: ${loc.lat.toFixed(5)}, ${loc.lon.toFixed(5)} (within about ${Math.round(loc.accuracy_m ?? 0)} m). Use it for anything nearby; reverse-geocode with nominatim.openstreetmap.org if you need the place name. Don't repeat the coordinates back.`
       : "User's location: unknown (location is off or not allowed). Ask if a task needs it.",
   );
   if (prefs) {

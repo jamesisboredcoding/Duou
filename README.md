@@ -4,19 +4,12 @@
 
 <p align="center"><b>A personal assistant that gets real things done.</b></p>
 
-<p align="center">
-  <img src="docs/bus.png" width="220" alt="When to leave for the bus">
-  <img src="docs/grades.png" width="220" alt="New grades">
-  <img src="docs/reminder.png" width="220" alt="A reminder">
-</p>
+<p align="center"><i>Duou</i>, said <code>ˈdjuːəʊ uː</code></p>
 
 ---
 
-Most assistants talk. Duou does the task. Ask "when do I leave to catch the 8 bus?" and it looks up the live
-times. Ask "check my grades" and it logs in and reads them. Ask "set an alarm for 7:30" and it sets one on your
-phone. It works in its own Linux sandbox with internet access, so it can call APIs, scrape pages and write and
-run scripts. When it's done, you get a short answer with the parts you need: a timeline, a table, a reminder,
-buttons for the next step.
+Most assistants talk; Duou does the task. It works in its own Linux sandbox with internet access, and answers
+with just what you need: a timeline, a table, a reminder, a button for the next step.
 
 You run it yourself: one `docker compose up` on your own machine, and an Android app that connects to it.
 
@@ -47,7 +40,10 @@ In Settings → Brain, each account picks what runs its chats:
 |---|---|---|
 | **Claude** (default) | The Anthropic API with the server's key | Sonnet for most chats, Opus for really complicated ones, chosen per chat |
 | **My Claude** | The owner's own Claude subscription, through the official Claude Code CLI | Owner only. Shows your session and weekly usage in Settings |
-| **GPT** | The OpenAI API | Never sees your location: it writes placeholders like `&location&`, and the server fills them in and scrubs them back out |
+| **GPT** | The OpenAI API | |
+
+No model sees your location: it writes placeholders like `&location&`, and the server fills them in and scrubs them
+back out of what it reads.
 
 The small background jobs (picking the model for a new chat, writing the Home brief, filtering news) can each run
 on Claude or GPT, chosen by the owner in Settings → Advanced.
