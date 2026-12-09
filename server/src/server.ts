@@ -107,8 +107,8 @@ async function home(user: User) {
     done: finished,
     news: matches.map((m) => ({ title: m.title, source: m.source, topic: m.topic, link: m.link })),
     // Email is sensitive: it only goes into the brief when the brief's model may read it.
-    mail: jobs.brief === "claude" || jobs.sensitive === "openai" ? [...mail] : [],
-  });
+    mail: jobs.brief !== "openai" || jobs.sensitive === "openai" ? [...mail] : [],
+  }, user.owner);
   await sql()`update users set last_seen = now() where id = ${user.id}`;
   return { approvals: waiting(user.id), brief: sentences, done: finished, news: matches };
 }
@@ -241,7 +241,7 @@ const route = async (req: IncomingMessage, res: ServerResponse) => {
       if (method === "GET") return json(res, 200, { secrets: await listSecrets(user.id) });
       const b = await readJson(req);
       const kind = b.kind as Kind, label = slug(str(b.label) ?? "");
-      if (!KINDS.includes(kind) || !label) return json(res, 400, { error: "kind (billing or passwords) and label are required" });
+      if (!KINDS.includes(kind) || !label) return json(res, 400, { error: "kind (billing, passwords or addresses) and label are required" });
       if (method === "DELETE") {
         await deleteSecret(user.id, kind, label);
         return json(res, 200, { ok: true });

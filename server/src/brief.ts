@@ -57,14 +57,14 @@ export function briefKey(input: BriefInput) {
 export const isQuiet = (i: BriefInput) => !i.open.length && !i.reminders.length && !i.done.length && !i.news.length && !i.mail.length;
 
 /** Returns the cached brief while its inputs are unchanged; otherwise has Haiku write a new one. */
-export async function brief(client: Anthropic, userId: string, input: BriefInput): Promise<Sentence[]> {
+export async function brief(client: Anthropic, userId: string, input: BriefInput, owner = false): Promise<Sentence[]> {
   if (isQuiet(input)) return [];
   const key = briefKey({ ...input, local_now: input.local_now.slice(0, 10) }); // same day, same data: reuse
   const [cached] = await sql()<{ brief: Sentence[] | null; brief_key: string | null }[]>`
     select brief, brief_key from users where id = ${userId}`;
   if (cached?.brief && cached.brief_key === key) return cached.brief;
 
-  const text = await smallJson(client, "brief", { system: SYSTEM, input: JSON.stringify(input), schema: SCHEMA, maxTokens: 1024 }).catch((e) => {
+  const text = await smallJson(client, "brief", { system: SYSTEM, input: JSON.stringify(input), schema: SCHEMA, maxTokens: 1024, owner }).catch((e) => {
     console.warn("[brief] writing failed, using plain lines", e instanceof Error ? e.message : e);
     return null;
   });

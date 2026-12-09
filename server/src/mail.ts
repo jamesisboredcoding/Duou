@@ -5,6 +5,7 @@ import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import nodemailer from "nodemailer";
 import MailComposer from "nodemailer/lib/mail-composer/index.js";
+import { isOwner } from "./auth.ts";
 import { settings, sql } from "./db.ts";
 import { notify } from "./push.ts";
 import { seal, slug, unseal } from "./secrets.ts";
@@ -125,9 +126,9 @@ why: under 16 words, what it is and what they'd do, like "Tomas asks if Friday 1
 
 /** One pass over every account: new mail since last time, filtered, triaged, and the important ones notified. */
 export async function pollMail(client: Anthropic) {
-  for (const a of await sql()<Account[]>`select * from mail_accounts`) {
+  for (const a of await sql()<(Account & { email: string })[]>`select m.*, u.email from mail_accounts m join users u on u.id = m.user_id`) {
     try {
-      await checkAccount(client, a);
+      await checkAccount(client, a, isOwner(a.email));
       await sql()`update mail_accounts set checked_at = now(), last_error = null where id = ${a.id}`;
     } catch (e) {
       await sql()`update mail_accounts set checked_at = now(), last_error = ${e instanceof Error ? e.message : String(e)} where id = ${a.id}`;
@@ -135,7 +136,7 @@ export async function pollMail(client: Anthropic) {
   }
 }
 
-async function checkAccount(client: Anthropic, a: Account) {
+async function checkAccount(client: Anthropic, a: Account, owner: boolean) {
   const muted = (await settings(a.user_id)).mail_block ?? [];
   const kept: { uid: number; from: string; name: string; subject: string; snippet: string }[] = [];
   let last = Number(a.last_uid ?? 0);
@@ -168,6 +169,7 @@ async function checkAccount(client: Anthropic, a: Account) {
       input: JSON.stringify(kept.map((k, i) => ({ i, from: `${k.name} <${k.from}>`, subject: k.subject, text: k.snippet }))),
       schema: TRIAGE,
       maxTokens: 1500,
+      owner,
     });
     for (const t of (JSON.parse(text) as { items: { i: number; important: boolean; why: string }[] }).items ?? []) {
       const k = kept[t.i];

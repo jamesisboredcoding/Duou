@@ -6,4 +6,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 # Lets each user `pip install --user` without a venv.
 ENV PIP_BREAK_SYSTEM_PACKAGES=1
+# A real browser for sites that need JavaScript, logins or checkouts. Shared by every user, so it lives outside the homes.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+    && python3 -m pip install --no-cache-dir playwright \
+    && python3 -m playwright install --with-deps chromium \
+    && chmod -R a+rX /opt/playwright \
+    && rm -rf /var/lib/apt/lists/*
 CMD ["sleep", "infinity"]

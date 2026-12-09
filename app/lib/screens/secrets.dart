@@ -15,9 +15,19 @@ const _forms = {
     ('address', 'Billing address', false),
   ],
   'passwords': [('site', 'Website', false), ('username', 'Username or email', false), ('password', 'Password', true)],
+  'addresses': [
+    ('name', 'Name on the door', false),
+    ('street', 'Street and number', false),
+    ('apartment', 'Flat, floor, door code', false),
+    ('city', 'City', false),
+    ('postcode', 'Postcode', false),
+    ('country', 'Country', false),
+    ('phone', 'Phone for the courier', false),
+    ('notes', 'Notes for the courier', false),
+  ],
 };
 
-/// Settings → Billing and Passwords. The server keeps them encrypted, and models only ever see
+/// Settings → Billing, Passwords and Addresses. The server keeps them encrypted, and models only ever see
 /// placeholders like &passwords.tamo.password&, filled in when a tool runs.
 class SecretsSections extends StatefulWidget {
   const SecretsSections({super.key});
@@ -37,10 +47,12 @@ class _SecretsSectionsState extends State<SecretsSections> {
     builder: (context, snap) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SectionTitle('Billing', sub: 'Cards and addresses for things you ask me to buy. I never see the numbers.'),
+        const SectionTitle('Billing', sub: 'Cards for things you ask me to buy. I never see the numbers.'),
         _card(snap, 'billing', 'Add a card', Icons.credit_card_rounded),
         const SectionTitle('Passwords', sub: 'Logins I can use for you. I never see the passwords themselves.'),
         _card(snap, 'passwords', 'Add a login', Icons.key_rounded),
+        const SectionTitle('Addresses', sub: 'Places like home or work, for deliveries and bookings. Kept from me like the rest.'),
+        _card(snap, 'addresses', 'Add an address', Icons.home_rounded),
       ],
     ),
   );
@@ -74,7 +86,18 @@ class _SecretsSectionsState extends State<SecretsSections> {
       backgroundColor: Colors.white,
       builder: (_) => FieldsSheet(
         title: title,
-        fields: [('label', kind == 'billing' ? 'Name it, like Visa' : 'Name it, like Tamo', false), ..._forms[kind]!],
+        fields: [
+          (
+            'label',
+            switch (kind) {
+              'billing' => 'Name it, like Visa',
+              'addresses' => 'Name it, like Home',
+              _ => 'Name it, like Tamo',
+            },
+            false,
+          ),
+          ..._forms[kind]!,
+        ],
         onSave: (v) async {
           final label = v.remove('label');
           if (label == null || v.isEmpty) throw Exception('Give it a name and fill in at least one field.');

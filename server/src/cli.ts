@@ -9,7 +9,14 @@ import { join } from "node:path";
 import { OWN_TOOLS, SYSTEM_PROMPT, type Call, type ToolResult } from "./agent.ts";
 
 type Exec = (call: Call) => Promise<ToolResult>;
-const turns = new Map<string, Exec>();
+type Photo = { name: string; media_type: string; data: string };
+const turns = new Map<string, { exec: Exec; photos: Photo[] }>();
+// Claude Code here only takes text, so photos reach it as an MCP tool result, which can hold images.
+const VIEW_PHOTO = {
+  name: "view_photo",
+  description: "See a photo the user attached to this message, by its number in the list.",
+  schema: { type: "object", properties: { n: { type: "integer" } }, required: ["n"] },
+};
 // An empty folder: no CLAUDE.md or project files for the CLI to pick up.
 const CWD = join(tmpdir(), "duou-claude-code");
 mkdirSync(CWD, { recursive: true });
@@ -17,16 +24,20 @@ mkdirSync(CWD, { recursive: true });
 const claude = new Claude({ cwd: CWD, restricted: true, minimal: true, claudePath: new URL("../bin/claude-login", import.meta.url).pathname });
 
 /** One turn on Claude Code. Returns its session, to resume next time, and its final text. */
-export async function cliTurn(o: { model: string; session: string | null; prompt: string; exec: Exec; step: (label: string) => void }) {
+export async function cliTurn(o: { model: string; session: string | null; prompt: string; exec: Exec; step: (label: string) => void; photos?: Photo[] }) {
   const token = randomBytes(24).toString("hex");
-  turns.set(token, o.exec);
+  const photos = o.photos ?? [];
+  turns.set(token, { exec: o.exec, photos });
+  const prompt = photos.length
+    ? `${o.prompt}\n\nAttached photos (look with view_photo before answering):\n${photos.map((p, i) => `${i + 1}. ${p.name}`).join("\n")}`
+    : o.prompt;
   try {
     const url = `http://127.0.0.1:${process.env.PORT ?? 8787}/mcp/${token}`;
     let result: { is_error?: boolean; result?: string; session_id?: string; total_cost_usd?: number } | undefined;
     for await (const e of claude.messages.stream({
       model: o.model,
       system: SYSTEM_PROMPT,
-      prompt: o.prompt,
+      prompt,
       session_id: o.session ?? undefined,
       mcp_config: JSON.stringify({ mcpServers: { duou: { type: "http", url } } }),
       allowed_tools: ["mcp__duou", "WebSearch"],
@@ -42,13 +53,19 @@ export async function cliTurn(o: { model: string; session: string | null; prompt
   }
 }
 
+/** A small background job on the subscription, as JSON text matching the schema. Owner's jobs only (see small.ts). */
+export async function cliJson(o: { system: string; input: string; schema: Record<string, unknown> }) {
+  const r = await claude.messages.create({ model: "claude-haiku-5-5", system: o.system, prompt: o.input, json_schema: o.schema, allowed_tools: [] });
+  return { text: r.content.map((b) => b.text).join("") || "{}", cents: r.cost_usd * 100 };
+}
+
 /** The subscription's 5-hour and weekly limits, from Claude Code's /usage (no model call). */
 export const subscriptionUsage = () => claude.usage();
 
 /** The MCP endpoint Claude Code calls during a turn (JSON-RPC over HTTP). Unknown tokens get nothing. */
 export async function mcp(token: string, msg: Record<string, unknown>): Promise<{ status: number; body?: unknown }> {
-  const exec = turns.get(token);
-  if (!exec) return { status: 404 };
+  const turn = turns.get(token);
+  if (!turn) return { status: 404 };
   if (msg.id === undefined) return { status: 202 }; // a notification
   const ok = (result: unknown) => ({ status: 200, body: { jsonrpc: "2.0", id: msg.id, result } });
   const params = (msg.params ?? {}) as { protocolVersion?: string; name?: string; arguments?: unknown };
@@ -58,9 +75,14 @@ export async function mcp(token: string, msg: Record<string, unknown>): Promise<
     case "ping":
       return ok({});
     case "tools/list":
-      return ok({ tools: OWN_TOOLS.map((t) => ({ name: t.name, description: t.description, inputSchema: t.schema })) });
+      return ok({ tools: [...OWN_TOOLS, ...(turn.photos.length ? [VIEW_PHOTO] : [])].map((t) => ({ name: t.name, description: t.description, inputSchema: t.schema })) });
     case "tools/call": {
-      const r = await exec({ id: randomUUID(), name: String(params.name), input: params.arguments ?? {} });
+      if (params.name === VIEW_PHOTO.name) {
+        const p = turn.photos[Number((params.arguments as { n?: number } | undefined)?.n) - 1];
+        if (!p) return ok({ content: [{ type: "text", text: `No photo with that number; there are ${turn.photos.length}.` }], isError: true });
+        return ok({ content: [{ type: "image", data: p.data, mimeType: p.media_type }] });
+      }
+      const r = await turn.exec({ id: randomUUID(), name: String(params.name), input: params.arguments ?? {} });
       return ok({ content: [{ type: "text", text: r.text }], isError: r.error });
     }
     default:

@@ -15,7 +15,8 @@ You run it yourself: one `docker compose up` on your own machine, and an Android
 
 ## What it does
 
-- **Real tasks.** Bash in a sandbox (curl, Python, Node, jq and more), web search and page reading. Each account
+- **Real tasks.** Bash in a sandbox (curl, Python, Node, jq, and a headless Chromium through Playwright for sites
+  that need logins or checkouts), web search and page reading. Each account
   gets its own Linux user and a home folder that persists between chats.
 - **Answers you can act on.** Not a wall of text: a headline, then cards for steps, places, tables, numbers,
   reminders, sources, and one-tap follow-ups.
@@ -43,14 +44,15 @@ In Settings → Brain, each account picks what runs its chats:
 | Brain | What it uses | Notes |
 |---|---|---|
 | **Claude** (default) | The Anthropic API with the server's key | Sonnet for most chats, Opus for really complicated ones, chosen per chat |
-| **My Claude** | The owner's own Claude subscription, through the official Claude Code CLI | Owner only. Shows your session and weekly usage in Settings |
+| **My Claude** | The owner's own Claude subscription, through the official Claude Code CLI | Owner only. Shows your session and weekly usage in Settings. Photos and text files work; a PDF sends that message through the API |
 | **GPT** | The OpenAI API | |
 
 No model sees your location: it writes placeholders like `&location&`, and the server fills them in and scrubs them
 back out of what it reads.
 
-The small background jobs (picking the model for a new chat, writing the Home brief, filtering news) can each run
-on Claude or GPT, chosen by the owner in Settings → Advanced.
+The small background jobs (picking the model for a new chat, writing the Home brief, filtering news, sorting email)
+can each run on the Claude API or GPT, chosen by the owner in Settings → Advanced. All but news can also run on My
+Claude: only the owner's own jobs do, and everyone else's go to the Claude API.
 
 ## How it works
 
@@ -116,7 +118,7 @@ Everything lives in `server/.env`:
   of memory and 512 processes.
 - **Accounts:** sign-up is limited to an email allowlist. Passwords are hashed with scrypt, sign-ins are random
   tokens stored only as hashes, and five wrong passwords lock an email for 15 minutes.
-- **Cards and passwords** are saved in Settings → Billing and Passwords, encrypted in the database (AES-256-GCM).
+- **Cards, passwords and addresses** are saved in Settings → Billing, Passwords and Addresses, encrypted in the database (AES-256-GCM).
   No model ever sees them: it writes placeholders like `&passwords.tamo.password&`, and the server fills them in
   only inside the tool that uses them, then scrubs them out of what comes back and out of the steps shown in chat.
 - **Your data is yours:** export everything or delete your account (and all its data) in Settings.
@@ -126,7 +128,7 @@ Everything lives in `server/.env`:
 ## Project layout
 
 ```
-app/        Flutter app (Android; iOS is untested, and phone actions are Android only)
+app/        Flutter app (Android; iOS is untested)
   lib/        screens, the mascot, answer blocks, the API client
   dev.sh      run, hot reload, or build an APK
 server/     Node.js + TypeScript, no framework
@@ -150,9 +152,14 @@ cd app && flutter analyze && flutter test
 
 ## Roadmap
 
-- A PC app that signs in to the same account and works with files on your computer
-- Photos and files in My Claude chats
-- Phone actions on iOS
+- [x] Photos and text files in My Claude chats
+- [x] A browser for the agent (Playwright), for sites with logins and checkouts
+- [ ] iOS: the app built and tested on an iPhone, with phone actions as far as iOS allows (opening well-known apps
+  and the alarm lists, and texts that open filled in for you to send). Written, not yet compiled
+- [ ] Self-hosted models (Ollama, vLLM and other OpenAI-compatible servers) as a brain and for background jobs
+- [ ] A PC app that signs in to the same account and works with files on your computer
+- [ ] Computer use: Duou works a browser or screen itself to get things done, with its own model choice in Advanced
+  (likely GPT, since it sees less private content)
 
 ## Status
 

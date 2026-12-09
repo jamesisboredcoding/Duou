@@ -89,7 +89,7 @@ async function openChat(client: Anthropic, user: User, req: TurnRequest, prefs: 
     return { id: req.chat_id, model, messages: row.messages, session: row.cli_session, cost: row.cost_cents };
   }
   if (prefs.brain === "openai" && !OPENAI_MODEL) throw new Forbidden("GPT isn't set up on this server yet. Pick Claude in Settings.");
-  const model = prefs.brain === "openai" ? OPENAI_MODEL : (await isComplex(client, req.message)) ? COMPLEX_MODEL : DEFAULT_MODEL;
+  const model = prefs.brain === "openai" ? OPENAI_MODEL : (await isComplex(client, req.message, user.owner)) ? COMPLEX_MODEL : DEFAULT_MODEL;
   const id = randomUUID();
   await sql()`insert into chats (id, user_id, "where", model, title) values (${id}, ${user.id}, 'cloud', ${model}, ${req.message.slice(0, 80)})`;
   return { id, model, messages: [], session: null, cost: 0 };
@@ -198,8 +198,9 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
   const gpt = isGpt(chat.model);
   const costBefore = chat.cost;
   let cliCents = 0;
-  // Only the owner's chats run on the owner's subscription. Claude Code here takes text only, so files go through the API.
-  const viaCli = !gpt && prefs.brain === "claude_subscription" && user.owner && !files.length;
+  // Only the owner's chats run on the owner's subscription. Photos and text files go along; a PDF sends that turn through the API.
+  const attached = req.attachments ?? [];
+  const viaCli = !gpt && prefs.brain === "claude_subscription" && user.owner && attached.every((f) => f.media_type !== "application/pdf");
   // No model sees the phone's position or the user's secrets: it writes &location& or &passwords.x.password&
   // and the tools fill them in. Answers only get the location: a secret never lands in a saved answer.
   const shown = locationVault(req.context?.location);
@@ -230,7 +231,10 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
 
   try {
     if (viaCli) {
-      const r = await cliTurn({ model: chat.model, session: chat.session, prompt: `${context}\n\n${req.message}`, exec, step });
+      const texts = attached.filter((f) => f.media_type.startsWith("text/"));
+      const prompt = [context, req.message, ...texts.map((f) => `<file name="${f.name}">\n${Buffer.from(f.data, "base64").toString("utf8")}\n</file>`)].join("\n\n");
+      const photos = attached.filter((f) => IMAGE_TYPES.has(f.media_type));
+      const r = await cliTurn({ model: chat.model, session: chat.session, prompt, exec, step, photos });
       chat.session = r.session;
       cliCents = r.cents;
       out.text = r.text;
@@ -433,7 +437,7 @@ async function saveTurn(user: User, chatId: string, prompt: string, answer: Reco
 }
 
 /** Haiku (or GPT, per Settings → Advanced) decides whether a new chat needs Opus. Any failure means no: Sonnet handles it. */
-export async function isComplex(client: Anthropic, message: string) {
+export async function isComplex(client: Anthropic, message: string, owner = false) {
   try {
     const text = await smallJson(client, "routing", {
       maxTokens: 64,
@@ -441,6 +445,7 @@ export async function isComplex(client: Anthropic, message: string) {
       system:
         "Rate a request to a personal assistant. complex: long multi-step work like researching across many sources, building or debugging code, reverse-engineering a website, or planning with many constraints. simple: everything else, including lookups, reminders, drafts, questions and small tasks.",
       input: message.slice(0, 4000),
+      owner,
     });
     return (JSON.parse(text) as { level?: string }).level === "complex";
   } catch (e) {

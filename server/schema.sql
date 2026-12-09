@@ -29,16 +29,19 @@ create table if not exists know_how (
   primary key (user_id, topic)
 );
 
--- The user's secrets, apart by kind (billing: cards and addresses; passwords: logins). data is the entry's
+-- The user's secrets, apart by kind (billing: cards; passwords: logins; addresses: places like home). data is the entry's
 -- fields as JSON, sealed with AES-256-GCM under DUOU_SECRET_KEY (secrets.ts). Models see only placeholders.
 create table if not exists secrets (
   user_id uuid not null references users on delete cascade,
-  kind text not null check (kind in ('billing', 'passwords')),
+  kind text not null check (kind in ('billing', 'passwords', 'addresses')),
   label text not null,
   data text not null,
   updated_at timestamptz not null default now(),
   primary key (user_id, kind, label)
 );
+-- Tables made before addresses existed keep the old check.
+alter table secrets drop constraint if exists secrets_kind_check;
+alter table secrets add constraint secrets_kind_check check (kind in ('billing', 'passwords', 'addresses'));
 
 -- Email accounts over IMAP/SMTP. password is an app password, sealed like secrets. last_uid is how far the
 -- watcher has read the inbox; uid_validity changes when the server renumbers it.

@@ -1,11 +1,11 @@
-// The user's secrets: cards and addresses under billing, logins under passwords. Each entry is a few
+// The user's secrets: cards under billing, logins under passwords, places like "home" under addresses. Each entry is a few
 // named fields, sealed with AES-256-GCM under DUOU_SECRET_KEY, so a database dump alone gives nothing away.
 // Models only ever see placeholders like &passwords.tamo.password& (see vault.ts).
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { sql } from "./db.ts";
 import { makeVault, type Vault } from "./vault.ts";
 
-export const KINDS = ["billing", "passwords"] as const;
+export const KINDS = ["billing", "passwords", "addresses"] as const;
 export type Kind = (typeof KINDS)[number];
 
 function key(): Buffer {
@@ -50,7 +50,14 @@ export async function listSecrets(userId: string) {
     kind,
     label,
     fields: Object.keys(fields),
-    hint: kind === "billing" ? (fields.number ? `•••• ${fields.number.replace(/\s/g, "").slice(-4)}` : fields.name ?? "") : fields.username ?? "",
+    hint:
+      kind === "billing"
+        ? fields.number
+          ? `•••• ${fields.number.replace(/\s/g, "").slice(-4)}`
+          : (fields.name ?? "")
+        : kind === "addresses"
+          ? (fields.city ?? "")
+          : (fields.username ?? ""),
   }));
 }
 

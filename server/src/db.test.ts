@@ -61,4 +61,8 @@ test("job picks keep only known jobs and models", () => {
   assert.deepEqual(s.jobs, { routing: "claude", brief: "claude", news: "openai", sensitive: "claude" });
   assert.deepEqual(mergeSettings(DEFAULT_SETTINGS, { mail_block: ["@News.Example.com", " x@y.z ", 5, "x@y.z"] }).mail_block, ["news.example.com", "x@y.z"]);
   assert.equal(DEFAULT_SETTINGS.jobs.news, "claude"); // the defaults aren't changed in place
+  // My Claude is one person's subscription: never for news, which is checked once for everyone.
+  const m = mergeSettings(DEFAULT_SETTINGS, { jobs: { brief: "my_claude", news: "my_claude" } });
+  assert.equal(m.jobs.brief, "my_claude");
+  assert.equal(m.jobs.news, "claude");
 });

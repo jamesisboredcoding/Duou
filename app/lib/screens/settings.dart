@@ -108,7 +108,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           if (app.owner) ...[
                             const SectionTitle(
                               'Advanced',
-                              sub: 'Who does the small background jobs, for everyone on this Duou. What goes to GPT may be used by OpenAI to train.',
+                              sub:
+                                  'Who does the small background jobs, for everyone on this Duou. What goes to GPT may be used by OpenAI to train. '
+                                  'My Claude only does your own; everyone else\'s go to the Claude API.',
                             ),
                             SectionCard(
                               children: [
@@ -118,8 +120,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     title: 'GPT isn\'t set up',
                                     subtitle: 'Set OPENAI_API_KEY and OPENAI_MODEL in server/.env, then restart the server.',
                                   ),
-                                if (app.gpt)
-                                  for (final (job, title, what) in [
+                                for (final (job, title, what) in [
                                     ('routing', 'Picking the model', 'Reads the first message of each new chat'),
                                     ('brief', 'Home brief', 'Reads open topics, reminders and news'),
                                     ('news', 'News filter', 'Reads headlines and the topics people follow'),
@@ -135,7 +136,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                           const SizedBox(height: 8),
                                           _BrainChoice(
                                             value: app.jobs[job] ?? 'claude',
-                                            options: const [('claude', 'Claude'), ('openai', 'GPT')],
+                                            options: [
+                                              ('claude', 'Claude API'),
+                                              if (app.gpt) ('openai', 'GPT'),
+                                              // News is checked once for everyone, so it can't run on one person's subscription.
+                                              if (job != 'news') ('my_claude', 'My Claude'),
+                                            ],
                                             onChanged: (v) => _save(
                                               () => app.set({
                                                 'jobs': {...app.jobs, job: v},

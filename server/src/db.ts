@@ -23,7 +23,8 @@ export interface Settings {
   brain: (typeof BRAINS)[number];
   /** Owner only, for the whole server: who does the small background jobs. */
   /** sensitive: whatever reads email and other private content, in chats and in the inbox watcher. */
-  jobs: Record<"routing" | "brief" | "news" | "sensitive", "claude" | "openai">;
+  /** my_claude runs the owner's own jobs on their subscription; everyone else's go to the Claude API. */
+  jobs: Record<"routing" | "brief" | "news" | "sensitive", "claude" | "openai" | "my_claude">;
   /** Senders and domains whose mail never reaches a model, unless the subject sounds critical. */
   mail_block: string[];
 }
@@ -153,7 +154,7 @@ export function mergeSettings(current: Settings, patch: Record<string, unknown>)
     const time = typeof v === "string" && /^\d{2}:\d{2}$/.test(v);
     if (k === "jobs" && v && typeof v === "object") {
       const jobs = { ...current.jobs };
-      for (const [job, who] of Object.entries(v)) if (job in jobs && (who === "claude" || who === "openai")) jobs[job as keyof typeof jobs] = who;
+      for (const [job, who] of Object.entries(v)) if (job in jobs && (who === "claude" || who === "openai" || (who === "my_claude" && job !== "news"))) jobs[job as keyof typeof jobs] = who;
       out[k] = jobs;
       continue;
     }
