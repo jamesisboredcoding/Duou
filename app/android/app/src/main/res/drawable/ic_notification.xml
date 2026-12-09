@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notification icon: Duou's dome with the eyes cut out (page "Icons" in the design file).
+     Android draws it white and tints it, so only the shape counts. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <group android:translateX="2.5" android:translateY="5.5">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M0,15.8 C0,5.1117 4.3541,0 9.8168,0 C15.0418,0 19,5.1117 19,15.8 L0,15.8 Z M7.15,3.8 C6.4044,3.8 5.8,4.673 5.8,5.75 C5.8,6.827 6.4044,7.7 7.15,7.7 L7.15,7.7 C7.8956,7.7 8.5,6.827 8.5,5.75 C8.5,4.673 7.8956,3.8 7.15,3.8 Z M12.05,3.8 C11.3044,3.8 10.7,4.673 10.7,5.75 C10.7,6.827 11.3044,7.7 12.05,7.7 L12.05,7.7 C12.7956,7.7 13.4,6.827 13.4,5.75 C13.4,4.673 12.7956,3.8 12.05,3.8 Z" />
+    </group>
+</vector>
