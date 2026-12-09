@@ -1,12 +1,18 @@
-import type Anthropic from "@anthropic-ai/sdk";
-import { COMPLEX_MODEL } from "./agent.ts";
-import type { DuouConfig } from "./config.ts";
+import Anthropic from "@anthropic-ai/sdk";
+import { randomUUID } from "node:crypto";
+import { COMPLEX_MODEL, DEFAULT_MODEL, PRICES, SYSTEM_PROMPT, TOOLS, type Brain, type Call } from "./agent.ts";
+import { cliTurn } from "./cli.ts";
 import { memory, settings, sql, type Memory, type Settings, type User } from "./db.ts";
 import { follow, unfollow } from "./news.ts";
+import { closeOpenAI, OPENAI_MODEL, openaiBrain, openaiMessage } from "./openai.ts";
 import { notify } from "./push.ts";
+import { bash } from "./sandbox.ts";
+import { smallJson } from "./small.ts";
+import { fill, locationVault, scrub } from "./vault.ts";
 
-export type Where = "pc" | "cloud";
 export type Send = (event: Record<string, unknown>) => void;
+type Msg = Anthropic.Beta.BetaMessageParam;
+type Block = Anthropic.Beta.BetaContentBlockParam;
 
 /** What the phone knows that the server can't: its clock, place, and files picked for this message. */
 export interface PhoneContext {
@@ -28,56 +34,110 @@ export interface TurnRequest {
 
 export class Forbidden extends Error {}
 
-const pending = new Map<string, (allow: boolean) => void>();
+const pending = new Map<string, { resolve: (allow: boolean) => void; userId: string; chatId: string; id: string; title: string; detail: string }>();
+const busy = new Set<string>();
+const phoneCalls = new Map<string, (result: { ok: boolean; text: string }) => void>();
+const PHONE_TIMEOUT_MS = 30_000;
 const APPROVAL_TIMEOUT_MS = 5 * 60_000;
-const SESSION_BUDGET_CENTS = process.env.DUOU_SESSION_BUDGET_CENTS ?? "200";
+const BUDGET_CENTS = Number(process.env.DUOU_SESSION_BUDGET_CENTS ?? 200);
+const MAX_ROUNDS = 40;
+// Older context gets summarized past this, well under the models' 1M window: keeps long chats cheap and quick.
+const COMPACT_AT = 200_000;
 const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
 
-export async function pcOnline(client: Anthropic, cfg: DuouConfig) {
-  if (!cfg.pcEnvId) return false;
-  try {
-    const stats = await client.beta.environments.work.stats(cfg.pcEnvId);
-    return (stats.workers_polling ?? 0) > 0;
-  } catch {
-    return false;
-  }
+/** Approvals still waiting on this user, for Home. */
+export function waiting(userId: string) {
+  return [...pending.values()].filter((p) => p.userId === userId).map(({ chatId, id, title, detail }) => ({ chat_id: chatId, id, title, detail }));
 }
 
 /** Resolves an approval the phone answered. Callers check the chat is theirs first. */
 export function decide(chatId: string, id: string, allow: boolean) {
-  const resolve = pending.get(`${chatId}:${id}`);
-  resolve?.(allow);
-  return resolve !== undefined;
+  const p = pending.get(`${chatId}:${id}`);
+  p?.resolve(allow);
+  return p !== undefined;
 }
 
-async function openChat(client: Anthropic, cfg: DuouConfig, user: User, req: TurnRequest): Promise<[string, Where]> {
+/** Hands back what the phone did with a phone tool call. Callers check the chat is theirs first. */
+export function phoneDone(chatId: string, id: string, ok: boolean, text: string) {
+  const done = phoneCalls.get(`${chatId}:${id}`);
+  done?.({ ok, text: text.slice(0, 4000) });
+  return done !== undefined;
+}
+
+interface Chat {
+  id: string;
+  model: string;
+  /** Claude API messages, or OpenAI input items for a GPT chat. */
+  messages: unknown[];
+  /** Claude Code's session, for chats run on the owner's subscription. */
+  session: string | null;
+  cost: number;
+}
+
+const isGpt = (model: string) => OPENAI_MODEL !== "" && model === OPENAI_MODEL;
+
+/** A chat keeps the model family it started with, since each stores its history in its own shape. */
+async function openChat(client: Anthropic, user: User, req: TurnRequest, prefs: Settings): Promise<Chat> {
   if (req.chat_id) {
-    const [row] = await sql()<{ where: Where }[]>`select "where" from chats where id = ${req.chat_id} and user_id = ${user.id}`;
+    const [row] = await sql()<{ model: string; messages: unknown[]; cli_session: string | null; cost_cents: number }[]>`
+      select model, messages, cli_session, cost_cents from chats where id = ${req.chat_id} and user_id = ${user.id}`;
     if (!row) throw new Forbidden("That chat isn't yours");
-    return [req.chat_id, row.where];
+    // Chats from the Managed Agents days have no stored messages: they carry on with a fresh context.
+    const model = PRICES[row.model] || isGpt(row.model) ? row.model : DEFAULT_MODEL;
+    return { id: req.chat_id, model, messages: row.messages, session: row.cli_session, cost: row.cost_cents };
   }
-  // The PC is the owner's machine: nobody else's tasks ever run there.
-  const [online, complex] = await Promise.all([user.owner ? pcOnline(client, cfg) : false, isComplex(client, req.message)]);
-  const where: Where = online ? "pc" : "cloud";
-  const session = await client.beta.sessions.create({
-    agent: complex ? { type: "agent_with_overrides", id: cfg.agentId!, model: COMPLEX_MODEL } : cfg.agentId!,
-    environment_id: where === "pc" ? cfg.pcEnvId! : cfg.cloudEnvId!,
-    title: req.message.slice(0, 80),
-    budget: { type: "limit", max_list_cost: { amount: SESSION_BUDGET_CENTS, currency: "USD" } },
-  });
-  await sql()`insert into chats (id, user_id, "where", model, title)
-    values (${session.id}, ${user.id}, ${where}, ${complex ? COMPLEX_MODEL.id : "claude-sonnet-5-5"}, ${req.message.slice(0, 80)})`;
-  console.log(`[${where}${complex ? ", opus" : ""}] https://platform.claude.com/workspaces/default/sessions/${session.id}`);
-  return [session.id, where];
+  if (prefs.brain === "openai" && !OPENAI_MODEL) throw new Forbidden("GPT isn't set up on this server yet. Pick Claude in Settings.");
+  const model = prefs.brain === "openai" ? OPENAI_MODEL : (await isComplex(client, req.message)) ? COMPLEX_MODEL : DEFAULT_MODEL;
+  const id = randomUUID();
+  await sql()`insert into chats (id, user_id, "where", model, title) values (${id}, ${user.id}, 'cloud', ${model}, ${req.message.slice(0, 80)})`;
+  return { id, model, messages: [], session: null, cost: 0 };
+}
+
+/** Claude through the Messages API, one round at a time. */
+function claudeBrain(client: Anthropic, model: string, messages: Msg[]): Brain {
+  return {
+    async next(step) {
+      // Not tied to the phone's connection: the turn finishes, saves and notifies even if the phone leaves.
+      const res = await client.beta.messages.create({
+        model,
+        max_tokens: 16000,
+        system: SYSTEM_PROMPT,
+        tools: TOOLS,
+        messages,
+        thinking: { type: "adaptive" },
+        output_config: { effort: "medium" },
+        cache_control: { type: "ephemeral" },
+        context_management: { edits: [{ type: "compact_20260112", trigger: { type: "input_tokens", value: COMPACT_AT } }] },
+        betas: ["compact-2026-01-12"],
+      });
+      messages.push({ role: "assistant", content: res.content as Block[] });
+      let text = "";
+      for (const b of res.content) {
+        if (b.type === "server_tool_use") step(stepLabel(b.name, b.input as Record<string, unknown>));
+        if (b.type === "text") text += b.text;
+      }
+      return {
+        calls: res.content.flatMap((b) => (b.type === "tool_use" ? [{ id: b.id, name: b.name, input: b.input }] : [])),
+        text,
+        cents: costCents(model, res.usage),
+        refused: res.stop_reason === "refusal",
+        again: res.stop_reason === "pause_turn", // a long web search: send it back to carry on
+      };
+    },
+    reply(results) {
+      messages.push({ role: "user", content: results.map((r) => ({ type: "tool_result" as const, tool_use_id: r.id, content: r.text, is_error: r.error })) });
+    },
+    history: () => closeDangling(messages),
+  };
 }
 
 export function attachmentBlocks(files: Attachment[] = []) {
   return files.map((f) => {
     if (IMAGE_TYPES.has(f.media_type)) {
-      return { type: "image" as const, source: { type: "base64" as const, media_type: f.media_type, data: f.data } };
+      return { type: "image" as const, source: { type: "base64" as const, media_type: f.media_type as "image/png", data: f.data } };
     }
     if (f.media_type === "application/pdf") {
-      return { type: "document" as const, title: f.name, source: { type: "base64" as const, media_type: f.media_type, data: f.data } };
+      return { type: "document" as const, title: f.name, source: { type: "base64" as const, media_type: "application/pdf" as const, data: f.data } };
     }
     if (f.media_type.startsWith("text/")) {
       return {
@@ -90,118 +150,212 @@ export function attachmentBlocks(files: Attachment[] = []) {
   });
 }
 
+/**
+ * Makes a conversation safe to send again: every tool call gets a result, and a turn paused inside a
+ * server tool (web search) is dropped, since it can't be resumed later. Without this, one failed turn
+ * would make every later message in the chat fail.
+ */
+export function closeDangling(messages: Msg[]): Msg[] {
+  const out = [...messages];
+  const last = out.at(-1);
+  if (last?.role !== "assistant" || typeof last.content === "string") return out;
+  const blocks = last.content as Block[];
+  const serverCalls = new Set(blocks.flatMap((b) => (b.type === "server_tool_use" ? [b.id] : [])));
+  for (const b of blocks) if ("tool_use_id" in b && b.type !== "tool_result") serverCalls.delete(b.tool_use_id);
+  if (serverCalls.size) return out.slice(0, -1);
+  const calls = blocks.flatMap((b) => (b.type === "tool_use" ? [b.id] : []));
+  if (calls.length) {
+    out.push({ role: "user", content: calls.map((id) => ({ type: "tool_result" as const, tool_use_id: id, content: "Cancelled before it ran.", is_error: true })) });
+  }
+  return out;
+}
+
+/** Estimated cost of one response in US cents, from its usage. */
+export function costCents(model: string, u: Anthropic.Beta.BetaUsage) {
+  const p = PRICES[model] ?? PRICES[DEFAULT_MODEL]!;
+  const tokens =
+    (u.input_tokens ?? 0) * p.input + (u.cache_creation_input_tokens ?? 0) * p.input * 1.25 + (u.cache_read_input_tokens ?? 0) * p.cacheRead + (u.output_tokens ?? 0) * p.output;
+  const searches = u.server_tool_use?.web_search_requests ?? 0; // $10 per 1,000
+  return tokens / 1_000_000 + searches;
+}
+
 /** Runs one turn to the end, even if the phone drops off. Returns the answer's headline, if any. */
-export async function runTurn(
-  client: Anthropic,
-  cfg: DuouConfig,
-  user: User,
-  req: TurnRequest,
-  send: Send,
-  signal: AbortSignal,
-) {
+export async function runTurn(client: Anthropic, user: User, req: TurnRequest, send: Send, signal: AbortSignal) {
   const files = attachmentBlocks(req.attachments); // reject unsupported files before anything is created
   const offset = req.context?.now?.match(/([+-])(\d{2}):(\d{2})$/);
-  const [[chatId, where], mem, prefs] = await Promise.all([
-    openChat(client, cfg, user, req),
+  const [mem, prefs] = await Promise.all([
     memory(user.id),
     settings(user.id),
     offset ? sql()`update users set tz_offset_min = ${(offset[1] === "-" ? -1 : 1) * (+offset[2]! * 60 + +offset[3]!)} where id = ${user.id}` : null,
   ]);
-  send({ type: "chat", chat_id: chatId, where });
+  const chat = await openChat(client, user, req, prefs);
+  if (busy.has(chat.id)) throw new Forbidden("I'm still on your last message in this chat.");
+  busy.add(chat.id);
+  send({ type: "chat", chat_id: chat.id, where: "cloud" });
 
-  // Stream first, then send, so no early event arrives late. Not tied to the phone's connection:
-  // the turn drains to idle even if the phone drops, so the session never stalls in requires_action.
-  const stream = await client.beta.sessions.events.stream(chatId);
-  await client.beta.sessions.events.send(chatId, {
-    events: [
-      { type: "user.message", content: [{ type: "text", text: req.message }, ...files] },
-      { type: "system.message", content: [{ type: "text", text: contextText(req.context, where, mem, prefs) }] },
-    ],
-  });
-
+  const gpt = isGpt(chat.model);
+  // Only the owner's chats run on the owner's subscription. Claude Code here takes text only, so files go through the API.
+  const viaCli = !gpt && prefs.brain === "claude_subscription" && user.owner && !files.length;
+  // GPT never sees the phone's position: it writes &location& and the tools fill it in.
+  const vault = locationVault(gpt ? req.context?.location : undefined);
+  const context = `<context>\n${contextText(req.context, mem, prefs, gpt)}\n</context>`;
   const steps: string[] = [];
-  let answer: Record<string, unknown> | null = null;
-  let fallback = "";
-  const finish = async (final: Record<string, unknown> | null) => {
-    if (final) send({ type: "answer", ...final });
-    send({ type: "done" });
-    await saveTurn(user, chatId, req.message, final, steps, prefs).catch((e) => console.warn(`[${chatId}] save failed`, e));
-    return typeof final?.headline === "string" ? final.headline : "";
+  const out = { answer: null as Record<string, unknown> | null, text: "" };
+  let failed = false;
+  let history: unknown[] | null = null;
+  const step = (label: string, code?: string) => {
+    steps.push(label);
+    send({ type: "step", label, code });
+  };
+  const exec = async (call: Call) => {
+    // Know-how is kept, so it stays in placeholders: a filled-in value would outlive the turn it was hidden in.
+    const filled = call.name === "save_know_how" ? call : { ...call, input: fill(call.input, vault) };
+    if (call.name === "show_answer") out.answer = filled.input as Record<string, unknown>;
+    const r = await runTool(client, user, chat.id, filled, send, signal, step);
+    return { id: call.id, text: scrub(r.text, vault), error: r.error };
   };
 
-  for await (const ev of stream) {
-    switch (ev.type) {
-      case "agent.tool_use": {
-        const input = ev.input as Record<string, unknown>;
-        const label = stepLabel(ev.name, input);
-        steps.push(label);
-        send({ type: "step", label, code: ev.name === "bash" ? String(input.command ?? "") : undefined });
-        if (ev.evaluated_permission === "ask") {
-          const allow = await askPhone(user.id, chatId, ev.id, ev.name, input, send, signal);
-          await client.beta.sessions.events.send(chatId, {
-            events: [
-              allow
-                ? { type: "user.tool_confirmation", tool_use_id: ev.id, result: "allow" }
-                : { type: "user.tool_confirmation", tool_use_id: ev.id, result: "deny", deny_message: "The user said no." },
-            ],
-          });
+  try {
+    if (viaCli) {
+      const r = await cliTurn({ model: chat.model, session: chat.session, prompt: `${context}\n\n${req.message}`, exec, step });
+      chat.session = r.session;
+      out.text = r.text;
+    } else {
+      const brain = gpt
+        ? openaiBrain([...closeOpenAI(chat.messages as Record<string, unknown>[]), openaiMessage([context, req.message], req.attachments)])
+        : claudeBrain(client, chat.model, [
+            ...closeDangling(chat.messages as Msg[]),
+            { role: "user", content: [{ type: "text", text: context }, { type: "text", text: req.message }, ...files] },
+          ]);
+      for (let round = 0; !out.answer; round++) {
+        if (round >= MAX_ROUNDS) {
+          send({ type: "error", message: "That took more steps than I allow in one go. Tell me to keep going." });
+          break;
         }
-        break;
-      }
-      case "agent.custom_tool_use": {
-        const input = ev.input as Record<string, unknown>;
-        let result = `There is no tool called ${ev.name}.`;
-        let isError = false;
-        try {
-          if (ev.name === "show_answer") {
-            answer = input;
-            result = "Shown to the user.";
-          } else if (ev.name === "follow_news" && typeof input.topic === "string" && input.topic.trim()) {
-            send({ type: "step", label: `Following news about ${clip(input.topic, 40)}` });
-            const feeds = Array.isArray(input.feeds) ? input.feeds.filter((f): f is string => typeof f === "string") : [];
-            await follow(client, user.id, input.topic.trim(), feeds);
-            result = "Following. Matching articles will show up on the user's home screen and as notifications.";
-          } else if (ev.name === "unfollow_news" && typeof input.topic === "string") {
-            await unfollow(user.id, input.topic);
-            result = "Stopped following.";
-          } else if (ev.name === "set_reminder") {
-            const at = new Date(String(input.at));
-            if (Number.isNaN(at.getTime()) || at.getTime() < Date.now() - 60_000) throw new Error("at must be a future ISO time with offset");
-            await sql()`insert into reminders (user_id, chat_id, at, title) values (${user.id}, ${chatId}, ${at}, ${String(input.title ?? "Reminder")})`;
-            send({ type: "step", label: `Reminder set for ${at.toISOString().slice(0, 16).replace("T", " ")} UTC` });
-            result = "Reminder saved. The phone gets a notification at that time.";
-          }
-        } catch (e) {
-          console.warn(`[${chatId}] ${ev.name} failed`, e);
-          result = `${ev.name} failed: ${e instanceof Error ? e.message : "unknown error"}`;
-          isError = true;
+        if (chat.cost >= BUDGET_CENTS) {
+          send({ type: "error", message: "This chat hit its spending cap. Start a new one." });
+          break;
         }
-        await client.beta.sessions.events.send(chatId, {
-          events: [
-            { type: "user.custom_tool_result", custom_tool_use_id: ev.id, content: [{ type: "text", text: result }], is_error: isError },
-          ],
-        });
-        break;
+        const r = await brain.next(step);
+        chat.cost += r.cents;
+        out.text += r.text;
+        if (r.again) continue;
+        if (r.refused) {
+          send({ type: "error", message: "The model won't help with this one." });
+          break;
+        }
+        if (!r.calls.length) break;
+        const results = [];
+        for (const call of r.calls) results.push(await exec(call));
+        brain.reply(results);
       }
-      case "agent.message":
-        for (const b of ev.content) if (b.type === "text") fallback += b.text;
-        break;
-      case "session.error":
-        console.warn(`[${chatId}] session error`, ev.error);
-        break;
-      case "session.status_idle": {
-        const reason = ev.stop_reason.type;
-        if (reason === "requires_action") break;
-        if (reason === "budget_reached") send({ type: "error", message: "This chat hit its spending cap. Start a new one." });
-        if (reason === "retries_exhausted") send({ type: "error", message: "Claude kept failing on this one. Try again in a bit." });
-        return finish(answer ?? (fallback.trim() ? { headline: fallback.trim(), done: "Finished", blocks: [] } : null));
-      }
-      case "session.status_terminated":
-        send({ type: "error", message: "This chat ended. Start a new one." });
-        return finish(null);
+      history = brain.history();
     }
+  } catch (e) {
+    failed = true; // keep the chat as it was before this message, so the next one starts clean
+    throw e;
+  } finally {
+    busy.delete(chat.id);
+    if (!failed) {
+      await (history
+        ? sql()`update chats set messages = ${sql().json(history as never)}, cost_cents = ${chat.cost} where id = ${chat.id}`
+        : sql()`update chats set cli_session = ${chat.session} where id = ${chat.id}`
+      ).catch((e) => console.warn(`[${chat.id}] couldn't save the conversation`, e));
+    }
+    const answer = out.answer;
+    const final = answer ?? (out.text.trim() ? { headline: out.text.trim(), done: "Finished", mood: "neutral", blocks: [] } : null);
+    if (final && !failed) send({ type: "answer", ...final });
+    send({ type: "done" });
+    await saveTurn(user, chat.id, req.message, final, steps, prefs).catch((e) => console.warn(`[${chat.id}] save failed`, e));
+    console.log(`[${chat.id.slice(0, 8)}] ${viaCli ? "claude code" : chat.model}, ${steps.length} steps, chat total ${chat.cost.toFixed(1)}¢`);
   }
-  return "";
+  return typeof out.answer?.["headline"] === "string" ? (out.answer["headline"] as string) : out.text.trim();
+}
+
+/** Runs one of Duou's own tools and says how it went, in words Claude reads. */
+async function runTool(
+  client: Anthropic,
+  user: User,
+  chatId: string,
+  call: Call,
+  send: Send,
+  signal: AbortSignal,
+  step: (label: string, code?: string) => void,
+): Promise<{ text: string; error: boolean }> {
+  const input = (call.input ?? {}) as Record<string, unknown>;
+  try {
+    switch (call.name) {
+      case "bash": {
+        const command = str(input.command);
+        if (!command.trim()) return { text: "command is required", error: true };
+        const confirm = str(input.confirm).trim();
+        if (confirm && !(await askPhone(user.id, chatId, call.id, confirm, command, send, signal))) {
+          step("You said no, so I didn't");
+          return { text: "The user said no. It did not run.", error: true };
+        }
+        step(stepLabel("bash", input), command);
+        const r = await bash(user.id, command, typeof input.timeout === "number" ? input.timeout : 120);
+        return { text: `exit ${r.code}\n${r.output || "(no output)"}`, error: false };
+      }
+      case "phone": {
+        if (signal.aborted) return { text: "Duou isn't open on the phone, so it can't act there. Tell the user to do it, or to ask again with Duou open.", error: true };
+        step(`On your phone: ${str(input.action).replace("_", " ")}${input.app ? ` ${clip(str(input.app), 30)}` : ""}`);
+        const key = `${chatId}:${call.id}`;
+        const r = await new Promise<{ ok: boolean; text: string }>((resolve) => {
+          const timer = setTimeout(() => finish({ ok: false, text: "The phone didn't answer in time." }), PHONE_TIMEOUT_MS);
+          const finish = (v: { ok: boolean; text: string }) => {
+            clearTimeout(timer);
+            phoneCalls.delete(key);
+            resolve(v);
+          };
+          phoneCalls.set(key, finish);
+          send({ type: "phone", id: call.id, ...input });
+        });
+        return { text: r.text || (r.ok ? "Done." : "Failed."), error: !r.ok };
+      }
+      case "save_know_how": {
+        const topic = str(input.topic).trim().slice(0, 120), how = str(input.how).trim();
+        if (!topic || !how) return { text: "topic and how are required", error: true };
+        if (how.length > 8000) return { text: "Keep it under 8000 characters: put long scripts in a file in your home directory and point to it.", error: true };
+        await sql()`insert into know_how (user_id, topic, how) values (${user.id}, ${topic}, ${how})
+          on conflict (user_id, topic) do update set how = excluded.how, updated_at = now()`;
+        step(`Noted how to ${clip(topic, 40)}`);
+        return { text: "Saved.", error: false };
+      }
+      case "recall_know_how": {
+        const [k] = await sql()<{ how: string; updated_at: Date }[]>`
+          select how, updated_at from know_how where user_id = ${user.id} and lower(topic) = lower(${str(input.topic).trim()})`;
+        if (!k) return { text: "No know-how with that topic. Check the exact topic in the context block.", error: true };
+        step(`Following what worked before for ${clip(str(input.topic), 36)}`);
+        return { text: `Saved ${k.updated_at.toISOString().slice(0, 10)}:\n${k.how}`, error: false };
+      }
+      case "show_answer":
+        return { text: "Shown to the user.", error: false };
+      case "follow_news": {
+        const topic = str(input.topic).trim();
+        if (!topic) return { text: "topic is required", error: true };
+        step(`Following news about ${clip(topic, 40)}`);
+        const feeds = Array.isArray(input.feeds) ? input.feeds.filter((f): f is string => typeof f === "string") : [];
+        await follow(client, user.id, topic, feeds);
+        return { text: "Following. Matching articles will show up on the user's home screen and as notifications.", error: false };
+      }
+      case "unfollow_news":
+        await unfollow(user.id, str(input.topic));
+        return { text: "Stopped following.", error: false };
+      case "set_reminder": {
+        const at = new Date(str(input.at));
+        if (Number.isNaN(at.getTime()) || at.getTime() < Date.now() - 60_000) return { text: "at must be a future ISO time with offset", error: true };
+        await sql()`insert into reminders (user_id, chat_id, at, title) values (${user.id}, ${chatId}, ${at}, ${str(input.title) || "Reminder"})`;
+        step(`Reminder set for ${at.toISOString().slice(0, 16).replace("T", " ")} UTC`);
+        return { text: "Reminder saved. The phone gets a notification at that time.", error: false };
+      }
+      default:
+        return { text: `There is no tool called ${call.name}.`, error: true };
+    }
+  } catch (e) {
+    console.warn(`[${chatId}] ${call.name} failed`, e);
+    return { text: `${call.name} failed: ${e instanceof Error ? e.message : "unknown error"}`, error: true };
+  }
 }
 
 /** Keeps the turn for reopening the chat, updates its topic (mid-term memory), and saves learned facts. */
@@ -226,25 +380,16 @@ async function saveTurn(user: User, chatId: string, prompt: string, answer: Reco
   });
 }
 
-/** Haiku decides whether a new chat needs Opus. Any failure means no: Sonnet handles it. */
+/** Haiku (or GPT, per Settings → Advanced) decides whether a new chat needs Opus. Any failure means no: Sonnet handles it. */
 export async function isComplex(client: Anthropic, message: string) {
   try {
-    const res = await client.messages.create({
-      model: "claude-haiku-5-5",
-      max_tokens: 64,
-      thinking: { type: "disabled" },
-      output_config: {
-        effort: "low",
-        format: {
-          type: "json_schema",
-          schema: { type: "object", properties: { level: { type: "string", enum: ["simple", "complex"] } }, required: ["level"], additionalProperties: false },
-        },
-      },
+    const text = await smallJson(client, "routing", {
+      maxTokens: 64,
+      schema: { type: "object", properties: { level: { type: "string", enum: ["simple", "complex"] } }, required: ["level"], additionalProperties: false },
       system:
         "Rate a request to a personal assistant. complex: long multi-step work like researching across many sources, building or debugging code, reverse-engineering a website, or planning with many constraints. simple: everything else, including lookups, reminders, drafts, questions and small tasks.",
-      messages: [{ role: "user", content: message.slice(0, 4000) }],
+      input: message.slice(0, 4000),
     });
-    const text = res.content.find((b) => b.type === "text")?.text ?? "";
     return (JSON.parse(text) as { level?: string }).level === "complex";
   } catch (e) {
     console.warn("[route] classifier failed, using Sonnet", e instanceof Error ? e.message : e);
@@ -252,7 +397,7 @@ export async function isComplex(client: Anthropic, message: string) {
   }
 }
 
-function askPhone(userId: string, chatId: string, id: string, tool: string, input: Record<string, unknown>, send: Send, signal: AbortSignal) {
+function askPhone(userId: string, chatId: string, id: string, title: string, command: string, send: Send, signal: AbortSignal) {
   return new Promise<boolean>((resolve) => {
     const key = `${chatId}:${id}`;
     const finish = (allow: boolean) => {
@@ -262,8 +407,8 @@ function askPhone(userId: string, chatId: string, id: string, tool: string, inpu
     };
     // Nobody answering within the window means no.
     const timer = setTimeout(() => finish(false), APPROVAL_TIMEOUT_MS);
-    pending.set(key, finish);
-    const title = approvalTitle(tool, input), detail = approvalDetail(tool, input);
+    const detail = clip(command, 400);
+    pending.set(key, { resolve: finish, userId, chatId, id, title, detail });
     send({ type: "approval", id, title, detail });
     // App closed or phone asleep: ask through a notification instead.
     const ping = () =>
@@ -275,7 +420,6 @@ function askPhone(userId: string, chatId: string, id: string, tool: string, inpu
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 const firstLine = (s: string) => s.trim().split("\n")[0] ?? "";
-const fileName = (input: Record<string, unknown>) => str(input.file_path ?? input.path).split("/").pop() || "a file";
 const host = (url: string) => {
   try {
     return new URL(url).hostname.replace(/^www\./, "");
@@ -293,29 +437,11 @@ export function stepLabel(tool: string, input: Record<string, unknown>) {
       return `Searching for ${clip(str(input.query), 48)}`;
     case "web_fetch":
       return `Reading ${host(str(input.url))}`;
-    case "read":
-      return `Reading ${fileName(input)}`;
-    case "write":
-    case "edit":
-      return `Writing ${fileName(input)}`;
-    case "glob":
-    case "grep":
-      return "Looking through files";
+    case "code_execution": // web search uses it to filter its own results
+      return "Sorting through what I found";
     default:
       return `Using ${tool}`;
   }
-}
-
-function approvalTitle(tool: string, input: Record<string, unknown>) {
-  if (tool === "bash") return "Run this on your behalf?";
-  if (tool === "write" || tool === "edit") return `Change ${fileName(input)}?`;
-  return `Let me use ${tool}?`;
-}
-
-function approvalDetail(tool: string, input: Record<string, unknown>) {
-  if (tool === "bash") return clip(str(input.command), 400);
-  if (tool === "write" || tool === "edit") return str(input.file_path ?? input.path);
-  return clip(JSON.stringify(input), 400);
 }
 
 function weekday(iso?: string) {
@@ -326,19 +452,18 @@ function weekday(iso?: string) {
   return day.toLocaleDateString("en-GB", { weekday: "long", timeZone: "UTC" });
 }
 
-const PERMISSION_TEXT = { just_do_it: "do it without asking", ask_first: "ask first, in your answer", never: "never do it" };
+const PERMISSION_TEXT = { just_do_it: "do it without asking", ask_first: "ask first (confirm on the call, or ask in your answer)", never: "never do it" };
 
-/** The per-turn system message: where we run, the time and place, the user's rules, and what Duou remembers. */
-export function contextText(ctx: PhoneContext = {}, where: Where, mem: Memory = { facts: [], threads: [] }, prefs?: Settings) {
+/** The per-turn context block: the time and place, the user's rules, and what Duou remembers. */
+export function contextText(ctx: PhoneContext = {}, mem: Memory = { facts: [], threads: [] }, prefs?: Settings, hideLocation = false) {
   const lines = [
-    where === "pc"
-      ? "Where you're running: the user's own PC. Their files, apps and browser sessions are available. Ask before changing or deleting anything of theirs."
-      : "Where you're running: a clean cloud sandbox with no personal files or logins. The user's PC is offline or not theirs to use.",
     `Now on the user's phone: ${ctx.now ?? new Date().toISOString()}${ctx.timezone ? ` (${ctx.timezone})` : ""}, ${weekday(ctx.now)}.`,
   ];
   const loc = ctx.location;
   lines.push(
-    typeof loc?.lat === "number" && typeof loc.lon === "number"
+    typeof loc?.lat === "number" && typeof loc.lon === "number" && hideLocation
+      ? "User's location: known but kept from you. Write &location& (\"lat,lon\"), &location.lat& or &location.lon& in a tool call and it is filled in before it runs; tool results show the same placeholders. Reverse-geocode with nominatim.openstreetmap.org if you need the place."
+      : typeof loc?.lat === "number" && typeof loc.lon === "number"
       ? `User's location: ${loc.lat.toFixed(5)}, ${loc.lon.toFixed(5)} (within about ${Math.round(loc.accuracy_m ?? 0)} m). Use it for anything nearby; reverse-geocode with nominatim.openstreetmap.org if you need the place name. Don't repeat the coordinates back.`
       : "User's location: unknown (location is off or not allowed). Ask if a task needs it.",
   );
@@ -351,6 +476,7 @@ export function contextText(ctx: PhoneContext = {}, where: Where, mem: Memory = 
     );
   }
   if (mem.facts.length) lines.push("", "Things you remember for good:", ...mem.facts.map((f) => `- ${f}`));
+  if (mem.know_how?.length) lines.push("", "Your know-how (read one with recall_know_how before redoing that kind of task):", ...mem.know_how.map((t) => `- ${t}`));
   if (mem.threads.length) {
     lines.push(
       "",

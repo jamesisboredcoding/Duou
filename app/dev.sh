@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Metro-style dev loop: runs Duou on your phone and hot-reloads on every save in lib/.
-# Usage: ./dev.sh [attach] [device-id]   (default: first connected Android phone)
-#   attach: for phones that block USB installs. Build + push the APK (./dev.sh apk), install it
-#   by hand, open Duou, then ./dev.sh attach to hook hot reload into the running app.
+# Usage: ./dev.sh [attach | apk [debug]] [device-id]   (default: first connected Android phone)
+#   apk: builds a release APK (full Flutter optimizations, how it really feels) and pushes it to the
+#   phone's Download folder to install by hand. Release builds can't hot reload: for that,
+#   ./dev.sh apk debug, install it, open Duou, then ./dev.sh attach.
 # Keys still work in this terminal: r = reload, R = restart, q = quit.
 # Talks to the Duou server (see ../server/README.md); you sign in inside the app.
 set -euo pipefail
@@ -18,9 +19,15 @@ defines=()
 [[ -n ${DUOU_API:-} ]] && defines+=(--dart-define="DUOU_API=$DUOU_API")
 
 if [[ $mode == apk ]]; then
-  flutter build apk --debug "${defines[@]}"
-  adb push build/app/outputs/flutter-apk/app-debug.apk /sdcard/Download/duou-debug.apk
-  echo "Pushed to Download/duou-debug.apk: install it on the phone, open Duou, then ./dev.sh attach"
+  kind=release
+  [[ ${1:-} == debug ]] && kind=debug
+  flutter build apk --$kind "${defines[@]}"
+  adb push build/app/outputs/flutter-apk/app-$kind.apk /sdcard/Download/duou-$kind.apk
+  if [[ $kind == debug ]]; then
+    echo "Pushed to Download/duou-debug.apk: install it on the phone, open Duou, then ./dev.sh attach"
+  else
+    echo "Pushed to Download/duou-release.apk: install it on the phone (no hot reload in release)"
+  fi
   exit
 fi
 pidfile=$(mktemp)

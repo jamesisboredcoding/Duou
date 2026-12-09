@@ -39,6 +39,12 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+
+    // Lint crashes on the image_picker and firebase_core plugins' sources (a lint bug, NoSuchMethodError
+    // in its Javadoc parser), which fails every release build. Duou's own code is checked by flutter analyze.
+    lint {
+        checkReleaseBuilds = false
+    }
 }
 
 kotlin {

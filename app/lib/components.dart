@@ -638,9 +638,10 @@ class SourcePill extends StatelessWidget {
             child: Text(letter, style: body(11, weight: FontWeight.w700, color: Colors.white, height: 1)),
           ),
           const SizedBox(width: 7),
-          Text(name, style: body(12, weight: FontWeight.w700)),
+          // Long source names or links shrink to one line instead of overflowing the answer.
+          Flexible(child: Text(name, style: body(12, weight: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis)),
           const SizedBox(width: 6),
-          Text(meta, style: body(12, color: C.muted)),
+          Flexible(child: Text(meta, style: body(12, color: C.muted), maxLines: 1, overflow: TextOverflow.ellipsis)),
         ]),
       );
 }

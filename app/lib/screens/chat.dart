@@ -9,18 +9,10 @@ import '../ai/block_view.dart';
 import '../ai/blocks.dart';
 import '../components.dart';
 import '../mascot.dart';
+import '../phone.dart';
 import '../state.dart';
 import '../theme.dart';
 import 'memory.dart';
-
-const suggestions = [
-  'whats the nearest maxima near me',
-  'when do i leave home to get to akropolis on the 8 bus from naujo turgaus st?',
-  'remind me to go watch a movie on dec 17 at 19:00',
-  'keep me posted on new AI model releases',
-  'check my grades on tamo',
-  'export my history slides on my pc and send them here',
-];
 
 Future<void> openChat(BuildContext context, {String? prompt}) => Navigator.of(context).push(PageRouteBuilder(
       transitionDuration: const Duration(milliseconds: 550),
@@ -88,17 +80,20 @@ class _ChatScreenState extends State<ChatScreen> {
     super.initState();
     _input.addListener(() => setState(() {}));
     _focus.addListener(() => setState(() {}));
-    _where = app.owner && app.pcOnline ? 'pc' : 'cloud';
+    _where = 'cloud'; // the PC app will add 'pc' when it's connected
     if (widget.chatId case final id?) {
       _chatId = id;
       ai.history(id).then((past) {
         if (!mounted) return;
-        setState(() => _turns.addAll(past.map(_Turn.past)));
+        setState(() => _turns.insertAll(0, past.map(_Turn.past))); // before a prompt sent meanwhile
         WidgetsBinding.instance.addPostFrameCallback((_) => _scroll.hasClients ? _scroll.jumpTo(_scroll.position.maxScrollExtent) : null);
       }, onError: (Object e) => mounted ? toast(context, '$e') : null);
     }
     if (widget.prompt != null) {
       Future.delayed(const Duration(milliseconds: 450), () => mounted ? _send(widget.prompt) : null);
+    } else {
+      // After the dome finishes rising, so the keyboard doesn't fight the transition.
+      Future.delayed(const Duration(milliseconds: 500), () => mounted ? _focus.requestFocus() : null);
     }
   }
 
@@ -146,6 +141,9 @@ class _ChatScreenState extends State<ChatScreen> {
             if (code != null) t.codes.add('\$ $code');
           case ApprovalEvent():
             t.approvals.add(e);
+          case PhoneEvent(:final id, :final args):
+            final r = await onPhone(args);
+            if (_chatId != null) ai.phoneResult(_chatId!, id, r.ok, r.text).ignore(); // the server times out on its own
           case ErrorEvent(:final message):
             t.error = message;
           case AnswerEvent(:final answer):
@@ -225,7 +223,12 @@ class _ChatScreenState extends State<ChatScreen> {
                 ]),
               ),
             ),
-            const SizedBox(height: 118),
+            // Duou's eyes: swipe down to go back home.
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onVerticalDragEnd: (d) => (d.primaryVelocity ?? 0) > 150 ? Navigator.maybePop(context) : null,
+              child: const SizedBox(height: 118, width: double.infinity),
+            ),
             Expanded(
               child: ShaderMask(
                 shaderCallback: (r) => const LinearGradient(
@@ -283,16 +286,7 @@ class _ChatScreenState extends State<ChatScreen> {
         const SizedBox(height: 40),
         Text('What can I take off your plate?', style: display(26)),
         const SizedBox(height: 6),
-        Text(
-          switch (_where) {
-            _ => 'Ask for anything. A few ideas:',
-          },
-          style: body(15, color: C.muted),
-        ),
-        const SizedBox(height: 18),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final s in suggestions) SuggestionChip(s, onTap: () => _send(s)),
-        ]),
+        Text('Ask for anything.', style: body(15, color: C.muted)),
       ]);
 
   Widget _turn(_Turn t) {

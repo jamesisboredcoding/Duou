@@ -1,29 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { attachmentBlocks, contextText, decide, stepLabel } from "./chat.ts";
+import { attachmentBlocks, closeDangling, contextText, costCents, decide, phoneDone, stepLabel } from "./chat.ts";
 import { DEFAULT_SETTINGS } from "./db.ts";
 
 test("step labels read like the trail", () => {
   assert.equal(stepLabel("bash", { command: "curl -s https://x.lt/a\njq ." }), "Running curl -s https://x.lt/a");
   assert.equal(stepLabel("web_fetch", { url: "https://www.stops.lt/vilnius" }), "Reading stops.lt");
-  assert.equal(stepLabel("read", { file_path: "/home/j/Docs/slides.pptx" }), "Reading slides.pptx");
   assert.equal(stepLabel("bash", { command: "x".repeat(80) }).length, "Running ".length + 48);
   assert.equal(stepLabel("mystery", {}), "Using mystery");
 });
 
-test("context carries where, rules, facts and threads", () => {
+test("context carries rules, facts and threads", () => {
   const t = contextText(
     { now: "2026-12-08T10:00:00+02:00" },
-    "cloud",
     { facts: ["Tom is vegan"], threads: [{ title: "Dinner on Friday", summary: "Booked Lupa.", loose_end: "Waiting on Tom", updated_at: "2026-12-07T10:00:00Z", kept: false }] },
     DEFAULT_SETTINGS,
   );
-  assert.match(t, /clean cloud sandbox/);
   assert.match(t, /- Tom is vegan/);
   assert.match(t, /Dinner on Friday \(2026-12-07\): Booked Lupa\. Loose end: Waiting on Tom/);
   assert.match(t, /Post publicly: never do it/);
   assert.match(t, /never above €50/);
-  assert.match(contextText(undefined, "pc"), /user's own PC/);
 });
 
 test("attachments become image and document blocks, others are refused", () => {
@@ -40,11 +36,52 @@ test("attachments become image and document blocks, others are refused", () => {
 
 test("approvals only resolve when something is waiting", () => {
   assert.equal(decide("sesn_x", "sevt_y", true), false);
+  assert.equal(phoneDone("sesn_x", "toolu_y", true, "Done."), false);
 });
 
 test("context has local weekday and location", () => {
-  const t = contextText({ now: "2026-12-08T23:30:00+02:00", location: { lat: 54.6872, lon: 25.2797, accuracy_m: 30 } }, "cloud");
+  const t = contextText({ now: "2026-12-08T23:30:00+02:00", location: { lat: 54.6872, lon: 25.2797, accuracy_m: 30 } });
   assert.match(t, /Tuesday/);
   assert.match(t, /54\.68720, 25\.27970 \(within about 30 m\)/);
-  assert.match(contextText({}, "cloud"), /location: unknown/);
+  assert.match(contextText({}), /location: unknown/);
+  assert.match(contextText({}, { facts: [], threads: [], know_how: ["tamo.lt: log in and read grades"] }), /know-how[^]*- tamo\.lt: log in/);
+  const hidden = contextText({ location: { lat: 54.6872, lon: 25.2797 } }, undefined, undefined, true);
+  assert.match(hidden, /&location&/);
+  assert.doesNotMatch(hidden, /54\.68/);
+});
+
+test("a cut-off turn still leaves a conversation the API accepts", () => {
+  const user = { role: "user" as const, content: "hi" };
+  // Tool calls with no results (crash, cap) get cancelled results.
+  const fixed = closeDangling([
+    user,
+    { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "bash", input: {} }, { type: "tool_use", id: "t2", name: "show_answer", input: {} }] },
+  ]);
+  assert.equal(fixed.length, 3);
+  assert.deepEqual(
+    (fixed[2]!.content as { tool_use_id: string }[]).map((b) => b.tool_use_id),
+    ["t1", "t2"],
+  );
+  // A web search paused mid-way can't be resumed later: drop that response.
+  const paused = closeDangling([user, { role: "assistant", content: [{ type: "server_tool_use", id: "s1", name: "web_search", input: {} }] }]);
+  assert.equal(paused.length, 1);
+  // Finished server tools and plain answers are left alone.
+  const done = [
+    user,
+    {
+      role: "assistant" as const,
+      content: [
+        { type: "server_tool_use" as const, id: "s1", name: "web_search" as const, input: {} },
+        { type: "web_search_tool_result" as const, tool_use_id: "s1", content: [] },
+        { type: "text" as const, text: "ok" },
+      ],
+    },
+  ];
+  assert.equal(closeDangling(done).length, 2);
+  assert.equal(closeDangling([user]).length, 1);
+});
+
+test("cost counts cache reads cheap and searches at a cent", () => {
+  const u = { input_tokens: 1_000_000, output_tokens: 0, cache_read_input_tokens: 1_000_000, cache_creation_input_tokens: 0, server_tool_use: { web_search_requests: 3 } };
+  assert.equal(costCents("claude-sonnet-5-5", u as never), 200 + 10 + 3);
 });

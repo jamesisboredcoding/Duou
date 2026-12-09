@@ -1,0 +1,5 @@
+node_modules
+.env
+.duou*.json
+firebase-service-account.json
+src/*.test.ts

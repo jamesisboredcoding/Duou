@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../ai/api.dart';
+import '../ai/blocks.dart';
 import '../components.dart';
 import '../mascot.dart';
 import '../push.dart';
@@ -53,7 +54,14 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _openChat(String chatId) => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(chatId: chatId)));
+  void _openChat(String chatId, {String? prompt}) => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => ChatScreen(chatId: chatId, prompt: prompt)),
+      ).then((_) => _load());
+
+  /// A brief chip: carry on in the chat it came from, or start a new one.
+  void _act(({String label, String prompt, String? chatId}) c) =>
+      c.chatId != null ? _openChat(c.chatId!, prompt: c.prompt) : openChat(context, prompt: c.prompt).then((_) => _load());
 
   @override
   Widget build(BuildContext context) {
@@ -62,7 +70,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final text = display(30, color: Colors.white, height: 1.38);
     final pad = MediaQuery.paddingOf(context);
     final h = _home;
-    final quiet = h != null && h.open.isEmpty && h.done.isEmpty && h.news.isEmpty;
+    final quiet = h != null && h.approvals.isEmpty && h.brief.isEmpty && h.news.isEmpty;
 
     final domeH = (MediaQuery.sizeOf(context).height * 0.26).clamp(170.0, 250.0) + pad.bottom;
 
@@ -112,19 +120,31 @@ class _HomeScreenState extends State<HomeScreen> {
                       : h == null
                           ? '$greet.'
                           : quiet
-                              ? '$greet. Nothing is waiting on you.'
-                              : '$greet. Here\'s where things stand.',
+                              ? '$greet. Nothing needs you right now.'
+                              : '$greet.',
                   style: text,
                 ),
                 if (_error case final e?) ...[
                   const SizedBox(height: 8),
                   Text(e, style: body(15, color: C.rail)),
                 ],
-                for (final t in h?.open ?? const <({String chatId, String title, String looseEnd})>[]) ...[
+                // What only you can decide comes first.
+                for (final a in h?.approvals ?? const <ApprovalEvent>[]) ...[
+                  const SizedBox(height: 18),
+                  ApprovalCard(
+                    ApprovalBlock(a.title, a.detail, yes: 'Allow', no: 'Deny', doneText: 'Allowed'),
+                    key: ValueKey('${a.chatId}:${a.id}'),
+                    noText: 'Denied',
+                    onDecide: (allow) => ai.approve(a.chatId, a.id, allow).catchError((Object e) {
+                      if (context.mounted) toast(context, '$e');
+                    }),
+                  ),
+                ],
+                for (final s in h?.brief ?? const <Sentence>[]) ...[
                   const SizedBox(height: 18),
                   Text.rich(TextSpan(style: text, children: [
-                    TextSpan(text: '${t.title}: ${t.looseEnd.replaceFirst(RegExp(r'\.$'), '')}. '),
-                    _chip(_InlineChip('pick it up', onTap: () => _openChat(t.chatId))),
+                    TextSpan(text: s.chip == null ? s.text : '${s.text} '),
+                    if (s.chip case final c?) _chip(_InlineChip(c.label, onTap: () => _act(c))),
                   ])),
                 ],
                 if (h != null && h.news.isNotEmpty) ...[
@@ -141,7 +161,8 @@ class _HomeScreenState extends State<HomeScreen> {
           height: domeH,
           child: GestureDetector(
             onTap: () => openChat(context).then((_) => _load()),
-            onVerticalDragEnd: (d) => (d.primaryVelocity ?? 0) < -200 ? openChat(context).then((_) => _load()) : null,
+            behavior: HitTestBehavior.opaque,
+            onVerticalDragEnd: (d) => (d.primaryVelocity ?? 0) < -150 ? openChat(context).then((_) => _load()) : null,
             child: Stack(children: [
               const Positioned.fill(child: Hero(tag: 'dome', child: Mascot())),
               Positioned(

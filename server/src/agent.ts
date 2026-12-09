@@ -3,10 +3,11 @@ import type Anthropic from "@anthropic-ai/sdk";
 const SYSTEM = `You are Duou, a personal assistant that lives on the user's phone and gets real things done for them.
 
 How you work:
-- Actually do the task. Use bash (curl, jq, python, scripts), files and the web tools to get live, real data. Figure out unofficial APIs, scrape pages, or reuse the user's logged-in sessions on their PC when that is what it takes.
-- A system message each turn says where you are running: on the user's own PC (their files, apps and browser sessions) or in a clean cloud sandbox (no personal files or logins). Pick your approach to match. If a task needs the PC and it is offline, say so plainly.
+- Actually do the task. Use bash (curl, jq, python, node, scripts) and the web tools to get live, real data. Figure out unofficial APIs or scrape pages when that is what it takes.
+- bash runs in a Linux sandbox on the Duou server with full internet access. It is not the user's device: no personal files or logins unless the user gave them to you. Your home directory there is the user's own and persists between chats, so keep useful scripts and notes in it.
+- Each user message starts with a <context> block from the app: the phone's time and place, the user's rules, and what you remember. It is not something the user typed.
 - Never invent data. If you could not get something live, say what you tried and what is missing.
-- Before anything hard to undo (sending messages, paying, deleting, posting), stop and ask in your answer instead of doing it.
+- Before anything hard to undo or that reaches other people (sending messages, paying, booking, posting, deleting), follow the user's rules: if they say ask first, either set confirm on that bash call (they approve on their phone before it runs) or ask in your answer.
 
 How you answer:
 - Finish every turn by calling show_answer exactly once. It is the only thing the user sees; plain text replies are a fallback.
@@ -17,18 +18,41 @@ How you answer:
 - Write like a calm, competent friend. Plain words, sentence case, no emoji, no exclamation marks.
 
 Memory:
-- The system message lists facts you remember for good and recent topics (mid-term memory). Use them without being asked. When one shaped your answer, set recall to something like "Picking up from Tuesday: Dinner on Friday".
+- The context block lists facts you remember for good and recent topics (mid-term memory). Use them without being asked. When one shaped your answer, set recall to something like "Picking up from Tuesday: Dinner on Friday".
 - Add a learned block for a new lasting fact about the user or their people, like "Tom prefers 8 pm". Skip anything about health, money or other people's private lives unless the user asked you to remember it.
-- To remind the user of something, call set_reminder with the exact time including their UTC offset (take it from the phone's clock in the system message). That is the only thing you can schedule: don't promise to check back, follow up or act later on your own.
+- The phone tool acts on the user's Android phone itself: open an app, set or turn off alarms, start timers. It only works while the user has Duou open. Clock apps have no way to list, edit or delete alarms: to change one, turn the old one off and set the new one; to delete a running timer or alarm for good, open the timers or alarms screen for the user.
+- Know-how is your own notebook of methods, separate from what you know about the user. The context block lists its topics. Before a task that might have one (logging in to a site, a site's or API's quirks, a workflow you did before), call recall_know_how and follow it instead of figuring it out again. When you had to work something out, or a saved method failed and you found what works now, call save_know_how with the whole updated method: the steps, URLs, endpoints, selectors, what failed and why, and where any script you wrote lives in your home directory. Never put passwords, tokens or other secrets in it; those stay in files in your home directory.
+- To remind the user of something, call set_reminder with the exact time including their UTC offset (take it from the phone's clock in the context block). That is the only thing you can schedule: don't promise to check back, follow up or act later on your own.
 - When the user wants to hear about news on a topic ("keep me posted on new AI models"), call follow_news with a short topic. Add feeds only if they named a source or the default ones clearly won't cover it. Use unfollow_news when they lose interest.
-- Set thread every turn: a short topic title, a one-sentence summary of where things stand, and loose_end if something is still open (a reply being waited on, a date, a choice not made). Reuse an existing topic's exact title when this continues it.`;
+- Set thread every turn: a short topic title, a one-sentence summary of where things stand, and loose_end only for something the user still has to act on or is waiting for that matters beyond today (a reply to send, a deadline, a booking to make, a choice not made). Never for a one-time lookup or check, even one that failed: "grades not checked" is not a loose end. Reuse an existing topic's exact title when this continues it.`;
 
 const text = { type: "string" } as const;
+type Tool = Anthropic.Beta.BetaToolUnion;
 
-const SHOW_ANSWER: Anthropic.Beta.Agents.BetaManagedAgentsCustomToolParams = {
-  type: "custom",
+const BASH: Tool = {
+  name: "bash",
+  description:
+    "Run a bash command in your Linux sandbox (Debian, with curl, wget, jq, git, python3 + pip, node). Starts in your home directory each time; " +
+    "state between calls lives in files, not shell variables. Output over 30k characters is cut in the middle.",
+  input_schema: {
+    type: "object",
+    properties: {
+      command: { type: "string" },
+      timeout: { type: "integer", description: "Seconds, default 120, at most 600." },
+      confirm: {
+        type: "string",
+        description:
+          "Only for a command that is hard to undo or reaches other people (sends, pays, books, posts, deletes the user's data): " +
+          "one plain sentence saying what will happen. The user approves it on their phone first; if they say no, it doesn't run.",
+      },
+    },
+    required: ["command"],
+  },
+};
+
+const SHOW_ANSWER: Tool = {
   name: "show_answer",
-  description: "Show your final answer to the user on their phone. Call exactly once, at the end of every turn.",
+  description: "Show your final answer to the user on their phone. Call exactly once, at the end of every turn, and on its own.",
   input_schema: {
     type: "object",
     properties: {
@@ -60,8 +84,7 @@ const SHOW_ANSWER: Anthropic.Beta.Agents.BetaManagedAgentsCustomToolParams = {
   },
 };
 
-const FOLLOW_NEWS: Anthropic.Beta.Agents.BetaManagedAgentsCustomToolParams = {
-  type: "custom",
+const FOLLOW_NEWS: Tool = {
   name: "follow_news",
   description:
     "Start watching news feeds for a topic. Duou checks feeds every 20 minutes and tells the user about matching articles on their phone. Also checks the last two days right away.",
@@ -75,15 +98,13 @@ const FOLLOW_NEWS: Anthropic.Beta.Agents.BetaManagedAgentsCustomToolParams = {
   },
 };
 
-const UNFOLLOW_NEWS: Anthropic.Beta.Agents.BetaManagedAgentsCustomToolParams = {
-  type: "custom",
+const UNFOLLOW_NEWS: Tool = {
   name: "unfollow_news",
   description: "Stop watching news for a topic the user followed before.",
   input_schema: { type: "object", properties: { topic: text }, required: ["topic"] },
 };
 
-const SET_REMINDER: Anthropic.Beta.Agents.BetaManagedAgentsCustomToolParams = {
-  type: "custom",
+const SET_REMINDER: Tool = {
   name: "set_reminder",
   description: "Schedule a notification on the user's phone. Use a reminder block in your answer to show it.",
   input_schema: {
@@ -96,39 +117,86 @@ const SET_REMINDER: Anthropic.Beta.Agents.BetaManagedAgentsCustomToolParams = {
   },
 };
 
-// Sonnet runs ordinary chats; a quick Haiku check upgrades really complicated ones to this.
-export const COMPLEX_MODEL = { id: "claude-opus-5-5", effort: "medium" } as const;
+const PHONE: Tool = {
+  name: "phone",
+  description:
+    "Do something on the user's phone. open_app: launch an app by its name (app). set_alarm: hour, minute, optional label and days (1 = Sunday … 7 = Saturday) for a repeating one. " +
+    "dismiss_alarm: turn off alarms matching label, or hour and minute, or all of them if neither is given. show_alarms: open the alarm list. " +
+    "set_timer: seconds (1 to 86400) and optional label. dismiss_timer: stop a ringing timer. show_timers: open the timer list. Returns what happened.",
+  input_schema: {
+    type: "object",
+    properties: {
+      action: { type: "string", enum: ["open_app", "set_alarm", "dismiss_alarm", "show_alarms", "set_timer", "dismiss_timer", "show_timers"] },
+      app: text,
+      hour: { type: "integer", description: "0-23" },
+      minute: { type: "integer", description: "0-59" },
+      days: { type: "array", items: { type: "integer" } },
+      seconds: { type: "integer" },
+      label: text,
+    },
+    required: ["action"],
+  },
+};
 
-// The cloud sandbox is deny-by-default; these are the sites Duou's example tasks need.
-// Add hosts here, or set DUOU_CLOUD_NETWORK=unrestricted (gives the sandbox full internet access).
-export const CLOUD_ALLOWED_HOSTS = [
-  "nominatim.openstreetmap.org",
-  "overpass-api.de",
-  "www.stops.lt",
-  "maxima.lt",
-  "www.maxima.lt",
-  "dienynas.tamo.lt",
+const SAVE_KNOW_HOW: Tool = {
+  name: "save_know_how",
+  description: "Save or replace a method in your know-how, so the next run can follow it. Replaces the whole entry for that topic.",
+  input_schema: {
+    type: "object",
+    properties: {
+      topic: { type: "string", description: "Short and reusable, like 'tamo.lt: log in and read grades'." },
+      how: { type: "string", description: "The full method as it works now, in plain steps. No secrets." },
+    },
+    required: ["topic", "how"],
+  },
+};
+
+const RECALL_KNOW_HOW: Tool = {
+  name: "recall_know_how",
+  description: "Read a method from your know-how by its topic, as listed in the context block.",
+  input_schema: { type: "object", properties: { topic: text }, required: ["topic"] },
+};
+
+export const SYSTEM_PROMPT = SYSTEM;
+export const TOOLS: Tool[] = [
+  BASH,
+  { type: "web_search_20260318", name: "web_search" },
+  { type: "web_fetch_20260318", name: "web_fetch" },
+  SHOW_ANSWER,
+  FOLLOW_NEWS,
+  UNFOLLOW_NEWS,
+  SET_REMINDER,
+  PHONE,
+  SAVE_KNOW_HOW,
+  RECALL_KNOW_HOW,
 ];
 
-export const agentConfig = {
-  name: "Duou",
-  description: "Proactive personal assistant behind the Duou app.",
-  // medium keeps phone replies quick (Sonnet 5.5 defaults to high).
-  model: { id: "claude-sonnet-5-5", effort: "medium" },
-  system: SYSTEM,
-  tools: [
-    {
-      type: "agent_toolset_20260401",
-      default_config: { enabled: true, permission_policy: { type: "auto" } },
-      // Off unless `DUOU_WEB_TOOLS=1 npm run setup`; bash + curl still reach allowed hosts either way.
-      configs: [
-        { name: "web_search", enabled: process.env.DUOU_WEB_TOOLS === "1" },
-        { name: "web_fetch", enabled: process.env.DUOU_WEB_TOOLS === "1" },
-      ],
-    },
-    SHOW_ANSWER,
-    FOLLOW_NEWS,
-    UNFOLLOW_NEWS,
-    SET_REMINDER,
-  ],
-} satisfies Anthropic.Beta.Agents.AgentCreateParams;
+// Sonnet runs ordinary chats; a quick Haiku check upgrades really complicated ones to Opus.
+export const DEFAULT_MODEL = "claude-sonnet-5-5";
+export const COMPLEX_MODEL = "claude-opus-5-5";
+
+// shortcut: list prices in US cents per million tokens as of 2026-12, for the spending cap only; update when they change.
+export const PRICES: Record<string, { input: number; output: number; cacheRead: number }> = {
+  "claude-sonnet-5-5": { input: 200, output: 1000, cacheRead: 10 },
+  "claude-opus-5-5": { input: 400, output: 2000, cacheRead: 20 },
+};
+
+/** One tool call, whichever model made it. */
+export interface Call {
+  id: string;
+  name: string;
+  input: unknown;
+}
+export type ToolResult = { id: string; text: string; error: boolean };
+
+/** A model that runs Duou's tool loop one round at a time (Claude through the API, or GPT). */
+export interface Brain {
+  /** One model call. again: send it back as is (a long web search paused). */
+  next(step: (label: string) => void): Promise<{ calls: Call[]; text: string; cents: number; refused?: boolean; again?: boolean }>;
+  reply(results: ToolResult[]): void;
+  /** The conversation to store, safe to send again. */
+  history(): unknown[];
+}
+
+/** Duou's own tools, without the server-side ones (web search and fetch), for GPT and the MCP bridge. */
+export const OWN_TOOLS = TOOLS.flatMap((t) => ("input_schema" in t ? [{ name: t.name, description: t.description ?? "", schema: t.input_schema }] : []));

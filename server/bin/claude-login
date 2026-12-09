@@ -1,0 +1,4 @@
+#!/bin/sh
+# "My Claude" must run on the Claude login, never on the server's API key, which the CLI would otherwise prefer.
+unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
+exec claude "$@"
