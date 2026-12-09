@@ -11,6 +11,8 @@ export interface User {
 
 export interface Settings {
   learn: boolean;
+  /** Duou's beeps in the app and the notification chime. */
+  sounds: boolean;
   paused: boolean;
   spending_limit: number;
   permissions: Record<string, "just_do_it" | "ask_first" | "never">;
@@ -27,6 +29,7 @@ export const BRAINS = ["claude_api", "claude_subscription", "openai"] as const;
 
 export const DEFAULT_SETTINGS: Settings = {
   learn: true,
+  sounds: true,
   paused: false,
   spending_limit: 50,
   permissions: {

@@ -70,7 +70,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               RowTile(title: 'Sign out', titleColor: C.cobalt, onTap: () => ai.signOut()),
                             ],
                           ),
-                          const SectionTitle('Brain', sub: 'Which model runs your new chats. GPT never sees your location.'),
+                          const SectionTitle('Sound'),
+                          SectionCard(
+                            children: [
+                              RowTile(
+                                icon: Icons.volume_up_rounded,
+                                title: 'Sounds',
+                                subtitle: 'My little beeps while I talk, and the notification chime',
+                                trailing: DSwitch(value: app.sounds, onChanged: (v) => _save(() => app.set({'sounds': v}))),
+                              ),
+                            ],
+                          ),
+                          const SectionTitle('Brain', sub: 'Which model runs your new chats. None of them sees your location.'),
                           SectionCard(
                             children: [
                               Padding(
@@ -367,48 +378,65 @@ class _SubscriptionUsageState extends State<_SubscriptionUsage> {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(top: 10),
-        child: SectionCard(children: [
-          FutureBuilder(
-            future: _usage,
-            builder: (context, snap) {
-              if (snap.hasError) return RowTile(icon: Icons.error_outline_rounded, title: 'Couldn\'t read your Claude usage', subtitle: '${snap.error}');
-              final u = snap.data;
-              if (u == null) return const RowTile(icon: Icons.hourglass_empty_rounded, title: 'Checking your Claude usage…');
-              return Padding(
-                padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    padding: const EdgeInsets.only(top: 10),
+    child: SectionCard(
+      children: [
+        FutureBuilder(
+          future: _usage,
+          builder: (context, snap) {
+            if (snap.hasError) {
+              return RowTile(icon: Icons.error_outline_rounded, title: 'Couldn\'t read your Claude usage', subtitle: '${snap.error}');
+            }
+            final u = snap.data;
+            if (u == null) return const RowTile(icon: Icons.hourglass_empty_rounded, title: 'Checking your Claude usage…');
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   for (final (key, label) in [('session', 'This 5-hour session'), ('week', 'This week')])
                     if (u[key] case {'percent': final num pct, 'resets': final resets})
                       Padding(
                         padding: const EdgeInsets.only(bottom: 10),
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Row(children: [
-                            Expanded(child: Text(label, style: body(15, weight: FontWeight.w600))),
-                            Text('${pct.round()}%', style: body(15, weight: FontWeight.w700, color: pct >= 90 ? C.danger : C.navy)),
-                          ]),
-                          const SizedBox(height: 6),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(4),
-                            child: LinearProgressIndicator(
-                              value: (pct / 100).clamp(0, 1).toDouble(),
-                              minHeight: 8,
-                              backgroundColor: C.bg,
-                              color: pct >= 90 ? C.danger : C.cobalt,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(label, style: body(15, weight: FontWeight.w600)),
+                                ),
+                                Text(
+                                  '${pct.round()}%',
+                                  style: body(15, weight: FontWeight.w700, color: pct >= 90 ? C.danger : C.navy),
+                                ),
+                              ],
                             ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text('Resets $resets', style: body(13, color: C.muted)),
-                        ]),
+                            const SizedBox(height: 6),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(4),
+                              child: LinearProgressIndicator(
+                                value: (pct / 100).clamp(0, 1).toDouble(),
+                                minHeight: 8,
+                                backgroundColor: C.bg,
+                                color: pct >= 90 ? C.danger : C.cobalt,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text('Resets $resets', style: body(13, color: C.muted)),
+                          ],
+                        ),
                       ),
                   if (u['session'] == null && u['week'] == null)
                     Text('Claude Code on the server isn\'t logged in to a subscription.', style: body(14, color: C.muted)),
-                ]),
-              );
-            },
-          ),
-        ]),
-      );
+                ],
+              ),
+            );
+          },
+        ),
+      ],
+    ),
+  );
 }
 
 /// Model spend by brain over the last 30 days, from the server's log of every call.
@@ -425,32 +453,42 @@ class _SpendState extends State<_Spend> {
   static String _usd(Object? cents) => '\$${((cents as num? ?? 0) / 100).toStringAsFixed(2)}';
 
   @override
-  Widget build(BuildContext context) => SectionCard(children: [
-        FutureBuilder(
-          future: _spend,
-          builder: (context, snap) {
-            if (snap.hasError) return RowTile(icon: Icons.error_outline_rounded, title: 'Couldn\'t load spend', subtitle: '${snap.error}');
-            final s = snap.data;
-            if (s == null) return const RowTile(icon: Icons.hourglass_empty_rounded, title: 'Adding it up…');
-            return Column(children: [
+  Widget build(BuildContext context) => SectionCard(
+    children: [
+      FutureBuilder(
+        future: _spend,
+        builder: (context, snap) {
+          if (snap.hasError) return RowTile(icon: Icons.error_outline_rounded, title: 'Couldn\'t load spend', subtitle: '${snap.error}');
+          final s = snap.data;
+          if (s == null) return const RowTile(icon: Icons.hourglass_empty_rounded, title: 'Adding it up…');
+          return Column(
+            children: [
               RowTile(
-                  icon: Icons.bolt_rounded,
-                  title: 'Claude API',
-                  subtitle: 'Paid from the server\'s API key, chats and background jobs',
-                  trailing: Text(_usd(s['claude_api']), style: body(16, weight: FontWeight.w700))),
+                icon: Icons.bolt_rounded,
+                title: 'Claude API',
+                subtitle: 'Paid from the server\'s API key, chats and background jobs',
+                trailing: Text(_usd(s['claude_api']), style: body(16, weight: FontWeight.w700)),
+              ),
               RowTile(
-                  icon: Icons.person_outline_rounded,
-                  title: 'My Claude',
-                  subtitle: 'Covered by your subscription; what it would have cost on the API',
-                  trailing: Text(_usd(s['claude_subscription']), style: body(16, weight: FontWeight.w700, color: C.muted))),
+                icon: Icons.person_outline_rounded,
+                title: 'My Claude',
+                subtitle: 'Covered by your subscription; what it would have cost on the API',
+                trailing: Text(
+                  _usd(s['claude_subscription']),
+                  style: body(16, weight: FontWeight.w700, color: C.muted),
+                ),
+              ),
               if (app.gpt || s['openai'] != null)
                 RowTile(
-                    icon: Icons.auto_awesome_outlined,
-                    title: 'GPT',
-                    subtitle: 'At list price; free daily tokens aren\'t subtracted',
-                    trailing: Text(_usd(s['openai']), style: body(16, weight: FontWeight.w700))),
-            ]);
-          },
-        ),
-      ]);
+                  icon: Icons.auto_awesome_outlined,
+                  title: 'GPT',
+                  subtitle: 'At list price; free daily tokens aren\'t subtracted',
+                  trailing: Text(_usd(s['openai']), style: body(16, weight: FontWeight.w700)),
+                ),
+            ],
+          );
+        },
+      ),
+    ],
+  );
 }
