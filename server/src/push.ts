@@ -64,13 +64,12 @@ export async function notify(
   const sa = account;
   if (!sa) return;
   try {
-    if (!opts.urgent) {
-      const [s, [u]] = await Promise.all([
-        settings(userId),
-        sql()<{ tz_offset_min: number | null }[]>`select tz_offset_min from users where id = ${userId}`,
-      ]);
-      if (s.paused || inQuietHours(s, u?.tz_offset_min ?? null)) return;
-    }
+    const [s, [u]] = await Promise.all([
+      settings(userId),
+      sql()<{ tz_offset_min: number | null }[]>`select tz_offset_min from users where id = ${userId}`,
+    ]);
+    if (!opts.urgent && (s.paused || inQuietHours(s, u?.tz_offset_min ?? null))) return;
+    const channel_id = s.sounds ? "duou" : "duou_quiet"; // both made by the app's MainActivity
     const tokens = (await sql()<{ token: string }[]>`select token from devices where user_id = ${userId}`).map((d) => d.token);
     if (!tokens.length) return;
     const auth = await accessToken(sa);
@@ -79,7 +78,7 @@ export async function notify(
         method: "POST",
         headers: { authorization: `Bearer ${auth}`, "content-type": "application/json" },
         body: JSON.stringify({
-          message: { token, notification: { title, body: body.slice(0, 240) }, data, android: { priority: "high" } },
+          message: { token, notification: { title, body: body.slice(0, 240) }, data, android: { priority: "high", notification: { channel_id } } },
         }),
       });
       if (res.status === 404 || (res.status === 400 && (await res.text()).includes("UNREGISTERED"))) {

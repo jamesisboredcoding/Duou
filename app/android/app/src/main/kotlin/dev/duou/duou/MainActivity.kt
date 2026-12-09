@@ -1,6 +1,11 @@
 package dev.duou.duou
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.ActivityNotFoundException
+import android.media.AudioAttributes
+import android.net.Uri
+import android.os.Build
 import android.content.Intent
 import android.provider.AlarmClock
 import io.flutter.embedding.android.FlutterActivity
@@ -10,6 +15,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        chimeChannel()
         MethodChannel(engine.dartExecutor.binaryMessenger, "duou/phone").setMethodCallHandler { call, result ->
             try {
                 result.success(run(call.arguments as Map<*, *>))
@@ -19,6 +25,17 @@ class MainActivity : FlutterActivity() {
                 result.error("bad_input", e.message, null)
             }
         }
+    }
+
+    /** The server picks one per notification by the Sounds setting; Android fixes a channel's sound when it's first made. */
+    private fun chimeChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val chime = NotificationChannel("duou", "Duou", NotificationManager.IMPORTANCE_HIGH)
+        chime.setSound(Uri.parse("android.resource://$packageName/${R.raw.duou_chime}"),
+            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build())
+        val quiet = NotificationChannel("duou_quiet", "Duou (silent)", NotificationManager.IMPORTANCE_HIGH)
+        quiet.setSound(null, null)
+        getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(chime, quiet))
     }
 
     /** Does one phone tool call and says what happened, for Claude to read. */

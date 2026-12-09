@@ -10,25 +10,28 @@ import '../ai/blocks.dart';
 import '../components.dart';
 import '../mascot.dart';
 import '../phone.dart';
+import '../sound.dart';
 import '../state.dart';
 import '../theme.dart';
 import 'memory.dart';
 
-Future<void> openChat(BuildContext context, {String? prompt}) => Navigator.of(context).push(PageRouteBuilder(
-      transitionDuration: const Duration(milliseconds: 550),
-      reverseTransitionDuration: const Duration(milliseconds: 450),
-      pageBuilder: (_, _, _) => ChatScreen(prompt: prompt),
-      transitionsBuilder: (_, a, _, child) =>
-          FadeTransition(opacity: CurvedAnimation(parent: a, curve: const Interval(0.3, 1)), child: child),
-    ));
+Future<void> openChat(BuildContext context, {String? prompt}) => Navigator.of(context).push(
+  PageRouteBuilder(
+    transitionDuration: const Duration(milliseconds: 550),
+    reverseTransitionDuration: const Duration(milliseconds: 450),
+    pageBuilder: (_, _, _) => ChatScreen(prompt: prompt),
+    transitionsBuilder: (_, a, _, child) => FadeTransition(
+      opacity: CurvedAnimation(parent: a, curve: const Interval(0.3, 1)),
+      child: child,
+    ),
+  ),
+);
 
 class _Turn {
   _Turn(this.prompt, this.attachments);
 
   /// A turn from an earlier visit, shown finished.
-  _Turn.past(PastTurn p)
-      : prompt = p.prompt,
-        attachments = const [] {
+  _Turn.past(PastTurn p) : prompt = p.prompt, attachments = const [] {
     steps.addAll([for (final l in p.steps) StepData('', l, kind: StepKind.done)]);
     answer = p.answer;
     if (p.answer == null) error = 'This one didn\'t finish.';
@@ -107,15 +110,15 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// Puts the newest message at the top of the list, with room below for the answer to grow into.
   void _scrollToLatest() => WidgetsBinding.instance.addPostFrameCallback((_) {
-        final ctx = _turns.last.key.currentContext;
-        if (ctx != null) {
-          Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 380), curve: Curves.easeOutCubic);
-        } else if (_scroll.hasClients) {
-          // A tall earlier answer keeps the new turn unbuilt: jump near it, then line it up.
-          _scroll.jumpTo(_scroll.position.maxScrollExtent);
-          _scrollToLatest();
-        }
-      });
+    final ctx = _turns.last.key.currentContext;
+    if (ctx != null) {
+      Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 380), curve: Curves.easeOutCubic);
+    } else if (_scroll.hasClients) {
+      // A tall earlier answer keeps the new turn unbuilt: jump near it, then line it up.
+      _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      _scrollToLatest();
+    }
+  });
 
   Future<void> _send([String? text]) async {
     final prompt = (text ?? _input.text).trim();
@@ -161,10 +164,12 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _reveal(_Turn t, Answer a) async {
-    final words = a.headline.split(' ').length;
-    for (var i = 1; i <= words; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 38));
+    final words = a.headline.split(' ');
+    for (var i = 1; i <= words.length; i++) {
+      // About token pace: longer words take a little longer, like they would streaming in.
+      await Future<void>.delayed(Duration(milliseconds: 20 + 6 * words[i - 1].length.clamp(1, 12)));
       if (!mounted) return;
+      if (app.sounds) babble(); // one beep per word, rate-capped in babble()
       setState(() => t.words = i);
     }
     for (final b in a.blocks) {
@@ -198,172 +203,203 @@ class _ChatScreenState extends State<ChatScreen> {
     return PopScope(
       child: Scaffold(
         backgroundColor: C.cobalt,
-        body: Stack(children: [
-          Positioned(
-            top: top + 64,
-            left: -w * 0.22,
-            right: -w * 0.22,
-            bottom: 0,
-            child: Hero(tag: 'dome', child: Mascot(gaze: gaze, mood: mood)),
-          ),
-          Column(children: [
-            Padding(
-              padding: EdgeInsets.fromLTRB(24, top + 8, 16, 0),
-              child: SizedBox(
-                height: 56,
-                child: Row(children: [
-                  Text('duou', style: display(28, color: Colors.white)),
-                  if (_where != null) ...[const SizedBox(width: 10), _WherePill(_where!)],
-                  const Spacer(),
-                  _RoundButton(Icons.history_rounded, () {
-                    Navigator.push(context, MaterialPageRoute(builder: (_) => const MemoryScreen()));
-                  }),
-                  const SizedBox(width: 8),
-                  _RoundButton(Icons.close_rounded, () => Navigator.maybePop(context)),
-                ]),
+        body: Stack(
+          children: [
+            Positioned(
+              top: top + 64,
+              left: -w * 0.22,
+              right: -w * 0.22,
+              bottom: 0,
+              child: Hero(
+                tag: 'dome',
+                child: Mascot(gaze: gaze, mood: mood),
               ),
             ),
-            // Duou's eyes: swipe down to go back home.
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onVerticalDragEnd: (d) => (d.primaryVelocity ?? 0) > 150 ? Navigator.maybePop(context) : null,
-              child: const SizedBox(height: 118, width: double.infinity),
-            ),
-            Expanded(
-              child: ShaderMask(
-                shaderCallback: (r) => const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Colors.transparent, Colors.black],
-                  stops: [0, 0.04],
-                ).createShader(r),
-                blendMode: BlendMode.dstIn,
-                child: LayoutBuilder(
-                  builder: (context, box) => ListView(
-                    controller: _scroll,
-                    padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
-                    children: _turns.isEmpty
-                        ? [_empty()]
-                        : [
-                            // Each turn keeps its own key so its state never moves to another turn.
-                            for (final t in _turns)
-                              ConstrainedBox(
-                                key: t.key,
-                                constraints: BoxConstraints(minHeight: identical(t, _turns.last) ? box.maxHeight - 32 : 0),
-                                child: _turn(t),
-                              ),
-                          ],
+            Column(
+              children: [
+                Padding(
+                  padding: EdgeInsets.fromLTRB(24, top + 8, 16, 0),
+                  child: SizedBox(
+                    height: 56,
+                    child: Row(
+                      children: [
+                        Text('duou', style: display(28, color: Colors.white)),
+                        if (_where != null) ...[const SizedBox(width: 10), _WherePill(_where!)],
+                        const Spacer(),
+                        _RoundButton(Icons.history_rounded, () {
+                          Navigator.push(context, MaterialPageRoute(builder: (_) => const MemoryScreen()));
+                        }),
+                        const SizedBox(width: 8),
+                        _RoundButton(Icons.close_rounded, () => Navigator.maybePop(context)),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            ),
-            Container(
-              color: Colors.white,
-              padding: EdgeInsets.fromLTRB(16, 6, 16, 10 + MediaQuery.paddingOf(context).bottom),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                if (_pending.isNotEmpty)
-                  SizedBox(
-                    height: 64,
-                    child: ListView(scrollDirection: Axis.horizontal, children: [
-                      for (final a in _pending)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8, bottom: 8),
-                          child: AttachmentTile(a.name, a.meta,
-                              photo: a.photo, onRemove: () => setState(() => _pending.remove(a))),
-                        ),
-                    ]),
+                // Duou's eyes: swipe down to go back home.
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onVerticalDragEnd: (d) => (d.primaryVelocity ?? 0) > 150 ? Navigator.maybePop(context) : null,
+                  child: const SizedBox(height: 118, width: double.infinity),
+                ),
+                Expanded(
+                  child: ShaderMask(
+                    shaderCallback: (r) => const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.transparent, Colors.black],
+                      stops: [0, 0.04],
+                    ).createShader(r),
+                    blendMode: BlendMode.dstIn,
+                    child: LayoutBuilder(
+                      builder: (context, box) => ListView(
+                        controller: _scroll,
+                        padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
+                        children: _turns.isEmpty
+                            ? [_empty()]
+                            : [
+                                // Each turn keeps its own key so its state never moves to another turn.
+                                for (final t in _turns)
+                                  ConstrainedBox(
+                                    key: t.key,
+                                    constraints: BoxConstraints(minHeight: identical(t, _turns.last) ? box.maxHeight - 32 : 0),
+                                    child: _turn(t),
+                                  ),
+                              ],
+                      ),
+                    ),
                   ),
-                Composer(controller: _input, focus: _focus, onSend: _send, onAttach: _attach, busy: _busy),
-              ]),
+                ),
+                Container(
+                  color: Colors.white,
+                  padding: EdgeInsets.fromLTRB(16, 6, 16, 10 + MediaQuery.paddingOf(context).bottom),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_pending.isNotEmpty)
+                        SizedBox(
+                          height: 64,
+                          child: ListView(
+                            scrollDirection: Axis.horizontal,
+                            children: [
+                              for (final a in _pending)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 8, bottom: 8),
+                                  child: AttachmentTile(a.name, a.meta, photo: a.photo, onRemove: () => setState(() => _pending.remove(a))),
+                                ),
+                            ],
+                          ),
+                        ),
+                      Composer(controller: _input, focus: _focus, onSend: _send, onAttach: _attach, busy: _busy),
+                    ],
+                  ),
+                ),
+              ],
             ),
-          ]),
-        ]),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _empty() => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const SizedBox(height: 40),
-        Text('What can I take off your plate?', style: display(26)),
-        const SizedBox(height: 6),
-        Text('Ask for anything.', style: body(15, color: C.muted)),
-      ]);
+  Widget _empty() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      const SizedBox(height: 40),
+      Text('What can I take off your plate?', style: display(26)),
+      const SizedBox(height: 6),
+      Text('Ask for anything.', style: body(15, color: C.muted)),
+    ],
+  );
 
   Widget _turn(_Turn t) {
     final a = t.answer;
     final steps = t.steps;
     return Padding(
       padding: const EdgeInsets.only(bottom: 28),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        for (final att in t.attachments)
-          Align(
-            alignment: Alignment.centerRight,
-            child: Padding(
-                padding: const EdgeInsets.only(bottom: 6), child: AttachmentTile(att.name, att.meta, photo: att.photo)),
-          ),
-        Align(
-          alignment: Alignment.centerRight,
-          child: Container(
-            constraints: const BoxConstraints(maxWidth: 290),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: const BoxDecoration(
-              color: C.cobalt,
-              borderRadius: BorderRadius.only(
-                topLeft: Radius.circular(22),
-                topRight: Radius.circular(22),
-                bottomLeft: Radius.circular(22),
-                bottomRight: Radius.circular(6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final att in t.attachments)
+            Align(
+              alignment: Alignment.centerRight,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: AttachmentTile(att.name, att.meta, photo: att.photo),
               ),
             ),
-            child: Text(t.prompt, style: body(16, weight: FontWeight.w500, color: Colors.white)),
-          ),
-        ),
-        const SizedBox(height: 14),
-        if (a?.recall case final recall?) ...[
-          _Reveal(child: RecallChip(recall, onTap: () {
-            Navigator.push(context, MaterialPageRoute(builder: (_) => const MemoryScreen()));
-          })),
-          const SizedBox(height: 10),
-        ],
-        _Reveal(
-          child: WorkTrail(
-            live: t.working,
-            label: t.working ? (t.steps.isEmpty ? 'Thinking it over' : t.steps.last.title) : (a?.done ?? 'Stopped'),
-            steps: steps,
-            code: t.codes.isEmpty ? null : t.codes.join('\n'),
-          ),
-        ),
-        for (final req in t.approvals) ...[
-          const SizedBox(height: 12),
-          _Reveal(
-            child: ApprovalCard(
-              ApprovalBlock(req.title, req.detail, yes: 'Allow', no: 'Deny', doneText: 'Allowed'),
-              noText: 'Denied',
-              onDecide: (allow) => ai.approve(_chatId!, req.id, allow),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 290),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: const BoxDecoration(
+                color: C.cobalt,
+                borderRadius: BorderRadius.only(
+                  topLeft: Radius.circular(22),
+                  topRight: Radius.circular(22),
+                  bottomLeft: Radius.circular(22),
+                  bottomRight: Radius.circular(6),
+                ),
+              ),
+              child: Text(
+                t.prompt,
+                style: body(16, weight: FontWeight.w500, color: Colors.white),
+              ),
             ),
           ),
-        ],
-        if (t.error case final error?) ...[
-          const SizedBox(height: 12),
-          CardBox(
-            color: const Color(0xFFFDECEE),
-            child: Row(children: [
-              const Icon(Icons.error_outline_rounded, color: C.danger, size: 20),
-              const SizedBox(width: 10),
-              Expanded(child: Text(error, style: body(15, weight: FontWeight.w600))),
-            ]),
-          ),
-        ],
-        if (a != null && t.words > 0) ...[
-          const SizedBox(height: 12),
-          Text(a.headline.split(' ').take(t.words).join(' '), style: display(24)),
-        ],
-        if (a != null)
-          for (final b in a.blocks.take(t.blocks)) ...[
-            const SizedBox(height: 14),
-            _Reveal(child: BlockView(b, onSend: _send)),
+          const SizedBox(height: 14),
+          if (a?.recall case final recall?) ...[
+            _Reveal(
+              child: RecallChip(
+                recall,
+                onTap: () {
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => const MemoryScreen()));
+                },
+              ),
+            ),
+            const SizedBox(height: 10),
           ],
-      ]),
+          _Reveal(
+            child: WorkTrail(
+              live: t.working,
+              label: t.working ? (t.steps.isEmpty ? 'Thinking it over' : t.steps.last.title) : (a?.done ?? 'Stopped'),
+              steps: steps,
+              code: t.codes.isEmpty ? null : t.codes.join('\n'),
+            ),
+          ),
+          for (final req in t.approvals) ...[
+            const SizedBox(height: 12),
+            _Reveal(
+              child: ApprovalCard(
+                ApprovalBlock(req.title, req.detail, yes: 'Allow', no: 'Deny', doneText: 'Allowed'),
+                noText: 'Denied',
+                onDecide: (allow) => ai.approve(_chatId!, req.id, allow),
+              ),
+            ),
+          ],
+          if (t.error case final error?) ...[
+            const SizedBox(height: 12),
+            CardBox(
+              color: const Color(0xFFFDECEE),
+              child: Row(
+                children: [
+                  const Icon(Icons.error_outline_rounded, color: C.danger, size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(error, style: body(15, weight: FontWeight.w600)),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (a != null && t.words > 0) ...[
+            const SizedBox(height: 12),
+            Text(a.headline.split(' ').take(t.words).join(' '), style: display(24)),
+          ],
+          if (a != null)
+            for (final b in a.blocks.take(t.blocks)) ...[const SizedBox(height: 14), _Reveal(child: BlockView(b, onSend: _send))],
+        ],
+      ),
     );
   }
 }
@@ -382,11 +418,17 @@ class _WherePill extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(8, 4, 10, 4),
       decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(12)),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 14, color: Colors.white),
-        const SizedBox(width: 5),
-        Text(label, style: body(12, weight: FontWeight.w700, color: Colors.white)),
-      ]),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: Colors.white),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: body(12, weight: FontWeight.w700, color: Colors.white),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -397,12 +439,15 @@ class _Reveal extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => TweenAnimationBuilder<double>(
-        tween: Tween(begin: 0, end: 1),
-        duration: const Duration(milliseconds: 320),
-        curve: Curves.easeOutCubic,
-        builder: (_, v, c) => Opacity(opacity: v, child: Transform.translate(offset: Offset(0, 12 * (1 - v)), child: c)),
-        child: child,
-      );
+    tween: Tween(begin: 0, end: 1),
+    duration: const Duration(milliseconds: 320),
+    curve: Curves.easeOutCubic,
+    builder: (_, v, c) => Opacity(
+      opacity: v,
+      child: Transform.translate(offset: Offset(0, 12 * (1 - v)), child: c),
+    ),
+    child: child,
+  );
 }
 
 class _RoundButton extends StatelessWidget {
@@ -412,27 +457,31 @@ class _RoundButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-        color: Colors.white.withValues(alpha: 0.16),
-        shape: const CircleBorder(),
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onTap,
-          child: SizedBox(width: 40, height: 40, child: Icon(icon, color: Colors.white, size: 22)),
-        ),
-      );
+    color: Colors.white.withValues(alpha: 0.16),
+    shape: const CircleBorder(),
+    child: InkWell(
+      customBorder: const CircleBorder(),
+      onTap: onTap,
+      child: SizedBox(width: 40, height: 40, child: Icon(icon, color: Colors.white, size: 22)),
+    ),
+  );
 }
 
 class _AttachSheet extends StatelessWidget {
   const _AttachSheet();
 
-  static String _size(int bytes) =>
-      bytes > 1 << 20 ? '${(bytes / (1 << 20)).toStringAsFixed(1)} MB' : '${(bytes / 1024).ceil()} KB';
+  static String _size(int bytes) => bytes > 1 << 20 ? '${(bytes / (1 << 20)).toStringAsFixed(1)} MB' : '${(bytes / 1024).ceil()} KB';
 
   // Photos are shrunk on the phone: plenty for Claude to read, and small enough to send.
   static Future<Picked> _photo(XFile f) async {
     final bytes = await f.readAsBytes();
     final ext = f.name.split('.').last.toLowerCase();
-    final mime = switch (ext) { 'png' => 'image/png', 'webp' => 'image/webp', 'gif' => 'image/gif', _ => 'image/jpeg' };
+    final mime = switch (ext) {
+      'png' => 'image/png',
+      'webp' => 'image/webp',
+      'gif' => 'image/gif',
+      _ => 'image/jpeg',
+    };
     return Picked(f.name, 'Photo, ${_size(bytes.length)}', mime, bytes, photo: true);
   }
 
@@ -451,44 +500,48 @@ class _AttachSheet extends StatelessWidget {
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Add to your message', style: display(22)),
-          const SizedBox(height: 8),
-          RowTile(
-            icon: Icons.photo_camera_outlined,
-            title: 'Camera',
-            subtitle: 'Take a photo now',
-            onTap: () => done(() async {
-              final f = await picker.pickImage(source: ImageSource.camera, maxWidth: 1600, maxHeight: 1600, imageQuality: 80);
-              return f == null ? <Picked>[] : [await _photo(f)];
-            }),
-          ),
-          RowTile(
-            icon: Icons.image_outlined,
-            title: 'Photos',
-            subtitle: 'Up to 5 from your library',
-            onTap: () => done(() async {
-              final fs = await picker.pickMultiImage(maxWidth: 1600, maxHeight: 1600, imageQuality: 80, limit: 5);
-              return [for (final f in fs.take(5)) await _photo(f)];
-            }),
-          ),
-          RowTile(
-            icon: Icons.description_outlined,
-            title: 'Files',
-            subtitle: 'PDFs and text files, up to 10 MB',
-            onTap: () => done(() async {
-              final fs = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: const ['pdf', 'txt', 'md', 'csv']);
-              final out = <Picked>[];
-              for (final f in fs) {
-                final bytes = await f.readAsBytes();
-                if (bytes.length > 10 << 20) throw const FileSystemException('Files over 10 MB are too big to send');
-                final mime = f.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'text/plain';
-                out.add(Picked(f.name, '${mime == 'application/pdf' ? 'PDF' : 'Text'}, ${_size(bytes.length)}', mime, bytes));
-              }
-              return out;
-            }),
-          ),
-        ]),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Add to your message', style: display(22)),
+            const SizedBox(height: 8),
+            RowTile(
+              icon: Icons.photo_camera_outlined,
+              title: 'Camera',
+              subtitle: 'Take a photo now',
+              onTap: () => done(() async {
+                final f = await picker.pickImage(source: ImageSource.camera, maxWidth: 1600, maxHeight: 1600, imageQuality: 80);
+                return f == null ? <Picked>[] : [await _photo(f)];
+              }),
+            ),
+            RowTile(
+              icon: Icons.image_outlined,
+              title: 'Photos',
+              subtitle: 'Up to 5 from your library',
+              onTap: () => done(() async {
+                final fs = await picker.pickMultiImage(maxWidth: 1600, maxHeight: 1600, imageQuality: 80, limit: 5);
+                return [for (final f in fs.take(5)) await _photo(f)];
+              }),
+            ),
+            RowTile(
+              icon: Icons.description_outlined,
+              title: 'Files',
+              subtitle: 'PDFs and text files, up to 10 MB',
+              onTap: () => done(() async {
+                final fs = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: const ['pdf', 'txt', 'md', 'csv']);
+                final out = <Picked>[];
+                for (final f in fs) {
+                  final bytes = await f.readAsBytes();
+                  if (bytes.length > 10 << 20) throw const FileSystemException('Files over 10 MB are too big to send');
+                  final mime = f.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'text/plain';
+                  out.add(Picked(f.name, '${mime == 'application/pdf' ? 'PDF' : 'Text'}, ${_size(bytes.length)}', mime, bytes));
+                }
+                return out;
+              }),
+            ),
+          ],
+        ),
       ),
     );
   }

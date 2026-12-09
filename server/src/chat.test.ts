@@ -39,15 +39,13 @@ test("approvals only resolve when something is waiting", () => {
   assert.equal(phoneDone("sesn_x", "toolu_y", true, "Done."), false);
 });
 
-test("context has local weekday and location", () => {
+test("context has local weekday, and location only as placeholders", () => {
   const t = contextText({ now: "2026-12-08T23:30:00+02:00", location: { lat: 54.6872, lon: 25.2797, accuracy_m: 30 } });
   assert.match(t, /Tuesday/);
-  assert.match(t, /54\.68720, 25\.27970 \(within about 30 m\)/);
+  assert.match(t, /&location&/);
+  assert.doesNotMatch(t, /54\.68|25\.27/);
   assert.match(contextText({}), /location: unknown/);
   assert.match(contextText({}, { facts: [], threads: [], know_how: ["tamo.lt: log in and read grades"] }), /know-how[^]*- tamo\.lt: log in/);
-  const hidden = contextText({ location: { lat: 54.6872, lon: 25.2797 } }, undefined, undefined, true);
-  assert.match(hidden, /&location&/);
-  assert.doesNotMatch(hidden, /54\.68/);
 });
 
 test("a cut-off turn still leaves a conversation the API accepts", () => {
