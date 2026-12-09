@@ -94,7 +94,7 @@ class SourcesBlock extends Block {
 }
 
 /// How Duou's face looks. Thinking is shown while working; the answer picks one of the others.
-enum Mood { neutral, thinking, question, happy }
+enum Mood { neutral, thinking, question, happy, sad }
 
 /// One finished answer, as the server's show_answer sends it.
 class Answer {

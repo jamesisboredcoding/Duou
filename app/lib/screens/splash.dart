@@ -25,6 +25,17 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
     final signedIn = ai.restore();
     Future.delayed(const Duration(milliseconds: 1800), () async {
       final home = await signedIn;
+      var up = false;
+      for (var i = 0; i < 3 && !up; i++) {
+        up = await ai.health();
+        if (!up) await Future<void>.delayed(const Duration(seconds: 1));
+      }
+      if (!up) {
+        ai.reachable.value = false;
+        while (!ai.reachable.value) {
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+        }
+      }
       if (!mounted) return;
       Navigator.of(context).pushReplacement(PageRouteBuilder(
         transitionDuration: const Duration(milliseconds: 500),

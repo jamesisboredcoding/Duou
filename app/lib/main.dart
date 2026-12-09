@@ -5,6 +5,7 @@ import 'ai/api.dart';
 import 'push.dart';
 import 'screens/sign_in.dart';
 import 'screens/splash.dart';
+import 'screens/unreachable.dart';
 import 'state.dart';
 import 'theme.dart';
 
@@ -17,6 +18,10 @@ void main() {
     systemNavigationBarColor: Colors.transparent,
   ));
   runApp(const DuouApp());
+  // Lost the server, at launch or mid-use: the unreachable screen sits on top until it answers again.
+  ai.reachable.addListener(() {
+    if (!ai.reachable.value) navigator.currentState?.push(MaterialPageRoute(builder: (_) => const UnreachableScreen()));
+  });
   // Signed out anywhere (expired, deleted, signed out in Settings): back to the sign-in screen.
   ai.signedIn.addListener(() {
     if (ai.signedIn.value) {

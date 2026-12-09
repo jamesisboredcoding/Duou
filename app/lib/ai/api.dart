@@ -87,6 +87,28 @@ class DuouApi {
   /// Flips to false when the server stops accepting this phone's sign-in.
   final signedIn = ValueNotifier(false);
 
+  /// Flips to false after 3 calls in a row can't reach the server; the unreachable screen flips it back.
+  final reachable = ValueNotifier(true);
+  int _fails = 0;
+
+  void _failed() {
+    if (++_fails >= 3) reachable.value = false;
+  }
+
+  Future<bool> health() async {
+    try {
+      final res = await _send('GET', '/health').timeout(const Duration(seconds: 4));
+      await res.drain<void>();
+      if (res.statusCode == 200) _fails = 0;
+      return res.statusCode == 200;
+    } on Exception {
+      return false;
+    }
+  }
+
+  // Cloudflare answers these when the tunnel is up but the server behind it isn't.
+  static bool _down(int status) => status == 502 || status == 503 || status == 504 || status == 530;
+
   /// Reads a saved sign-in from the phone's keystore.
   Future<bool> restore() async {
     _token = await _store.read(key: 'token');
@@ -134,8 +156,14 @@ class DuouApi {
     try {
       res = await _send(method, path, body);
     } on IOException {
+      _failed();
       throw const ApiError('Can\'t reach the Duou server. Is it running?');
     }
+    if (_down(res.statusCode)) {
+      _failed();
+      throw const ApiError('Can\'t reach the Duou server. Is it running?');
+    }
+    _fails = 0;
     final text = await res.transform(utf8.decoder).join();
     final json = text.isEmpty ? <String, dynamic>{} : jsonDecode(text);
     if (res.statusCode == 401 && _token != null) await _forget();
@@ -153,9 +181,16 @@ class DuouApi {
         'context': await _context(),
       });
     } on IOException {
+      _failed();
       yield const ErrorEvent('Can\'t reach the Duou server. Is it running?');
       return;
     }
+    if (_down(res.statusCode)) {
+      _failed();
+      yield const ErrorEvent('Can\'t reach the Duou server. Is it running?');
+      return;
+    }
+    _fails = 0;
     if (res.statusCode != 200) {
       final body = await res.transform(utf8.decoder).join();
       if (res.statusCode == 401) await _forget();

@@ -13,14 +13,15 @@ enum Gaze { ahead, down }
 
 /// One face, as numbers, so moods can blend into each other. Shapes come from the Expressions page in duou.jdb.
 class _Face {
-  const _Face({this.up = 0, this.squint = 0, this.happy = 0, this.dots = 0});
-  final double up, squint, happy, dots;
+  const _Face({this.up = 0, this.squint = 0, this.happy = 0, this.dots = 0, this.sad = 0});
+  final double up, squint, happy, dots, sad;
 
   static _Face of(Mood m) => switch (m) {
         Mood.neutral => const _Face(),
         Mood.thinking => const _Face(up: 1, dots: 1),
         Mood.question => const _Face(squint: 1),
         Mood.happy => const _Face(happy: 1),
+        Mood.sad => const _Face(sad: 1),
       };
 
   static _Face lerp(_Face a, _Face b, double t) => _Face(
@@ -28,6 +29,7 @@ class _Face {
         squint: lerpDouble(a.squint, b.squint, t)!,
         happy: lerpDouble(a.happy, b.happy, t)!,
         dots: lerpDouble(a.dots, b.dots, t)!,
+        sad: lerpDouble(a.sad, b.sad, t)!,
       );
 }
 
@@ -166,9 +168,9 @@ class _MascotPainter extends CustomPainter {
     final centers = <Offset>[];
     for (final (i, dx, tilt) in [(0, -34.0, 0.10), (1, 34.0, 0.06)]) {
       // Question: left eye squints and drops a touch, right eye opens wider.
-      final sy = (i == 0 ? 1 - 0.31 * f.squint : 1 + 0.07 * f.squint) * (1 - 0.07 * f.up);
+      final sy = (i == 0 ? 1 - 0.31 * f.squint : 1 + 0.07 * f.squint) * (1 - 0.07 * f.up) * (1 - 0.15 * f.sad);
       final sx = (i == 0 ? 1 : 1 + 0.07 * f.squint) * (1 - 0.04 * f.up);
-      final c = Offset(w * 0.5 + 4 * k + dx * s, 74 * s + (i == 0 ? 3 * f.squint * s : 0)) + look;
+      final c = Offset(w * 0.5 + 4 * k + dx * s, 74 * s + (i == 0 ? 3 * f.squint * s : 0) + 8 * f.sad * s) + look;
       centers.add(c);
       final open = (1 - blink * 0.92) * (1 - f.happy);
       if (open <= 0.01) continue;
@@ -199,6 +201,11 @@ class _MascotPainter extends CustomPainter {
             ..moveTo(r.dx - 18.5 * s, r.dy - 28 * s + lift)
             ..quadraticBezierTo(r.dx + 0.6 * s, r.dy - 48.5 * s + lift, r.dx + 25 * s, r.dy - 38 * s + lift),
           line(6.4, f.squint));
+    }
+    if (f.sad > 0.01) {
+      // Sad: brows tilt up toward the middle.
+      canvas.drawLine(l + Offset(-18, -26) * s, l + Offset(16, -38) * s, line(6.4, f.sad));
+      canvas.drawLine(r + Offset(-16, -38) * s, r + Offset(18, -26) * s, line(6.4, f.sad));
     }
     if (f.happy > 0.01) {
       for (final c in centers) {

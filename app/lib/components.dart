@@ -728,10 +728,14 @@ class ThreadCard extends StatelessWidget {
               ThreadStatus.open => Container(
                   padding: const EdgeInsets.fromLTRB(8, 5, 10, 5),
                   decoration: BoxDecoration(color: C.paleYellow, borderRadius: BorderRadius.circular(10)),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Container(width: 7, height: 7, decoration: const BoxDecoration(color: C.amberDot, shape: BoxShape.circle)),
+                  child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Container(
+                        width: 7,
+                        height: 7,
+                        margin: const EdgeInsets.only(top: 5),
+                        decoration: const BoxDecoration(color: C.amberDot, shape: BoxShape.circle)),
                     const SizedBox(width: 6),
-                    Text(t.note, style: body(12, weight: FontWeight.w700, color: C.amberText)),
+                    Flexible(child: Text(t.note, style: body(12, weight: FontWeight.w700, color: C.amberText))),
                   ]),
                 ),
               ThreadStatus.wrapped => Row(children: [
