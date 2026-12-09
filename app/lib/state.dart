@@ -49,7 +49,7 @@ class AppState extends ChangeNotifier {
   List<MemoryThread> threads = [];
   Map<String, dynamic> settings = {};
   String email = '';
-  bool owner = false, pcOnline = false, loaded = false;
+  bool owner = false, gpt = false, loaded = false;
 
   Future<void> load() async {
     final (mem, me) = (await ai.memory(), await ai.me());
@@ -58,10 +58,14 @@ class AppState extends ChangeNotifier {
     settings = Map.of(me['settings'] as Map<String, dynamic>? ?? const {});
     email = '${me['email'] ?? ''}';
     owner = me['owner'] == true;
-    pcOnline = me['pc_online'] == true;
+    gpt = me['gpt'] == true;
     loaded = true;
     notifyListeners();
   }
+
+  Map<String, dynamic> get jobs => Map.of(settings['jobs'] as Map<String, dynamic>? ?? const {});
+  String get brain => '${settings['brain'] ?? 'claude_api'}';
+
 
   bool get learn => settings['learn'] != false;
   bool get paused => settings['paused'] == true;

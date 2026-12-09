@@ -44,16 +44,16 @@ void main() {
     await t.pumpWidget(const DuouApp());
     await pumpFor(t, 2600);
     expect(find.text('Ask me to handle something'), findsOneWidget);
-    expect(find.textContaining('Berlin trip', findRichText: true), findsOneWidget);
+    expect(find.textContaining('Check-in for Berlin', findRichText: true), findsOneWidget);
     expect(app.email, 'me@test.local');
 
     await t.tap(find.text('Ask me to handle something'));
     await pumpFor(t, 800);
     expect(find.text('What can I take off your plate?'), findsOneWidget);
 
-    await t.ensureVisible(find.text('check my grades on tamo'));
-    await t.pump();
-    await t.tap(find.text('check my grades on tamo'));
+    expect(find.text('Ask for anything.'), findsOneWidget);
+    await t.enterText(find.byType(TextField), 'check my grades on tamo');
+    await t.testTextInput.receiveAction(TextInputAction.send);
     await pumpFor(t, 3000);
     expect(find.text('Maths'), findsOneWidget);
     expect(find.text('Overall average'), findsOneWidget);
@@ -68,6 +68,17 @@ void main() {
     expect(find.text('Maths', skipOffstage: false), findsNWidgets(2));
     expect(fake.sent, ['check my grades on tamo', 'what is the weather']);
 
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a brief chip starts a chat with its prompt', (t) async {
+    final fake = FakeApi();
+    ai = fake;
+    await t.pumpWidget(const DuouApp());
+    await pumpFor(t, 2600);
+    await t.tap(find.text('window seat'));
+    await pumpFor(t, 3000);
+    expect(fake.sent, ['Check in for Berlin with a window seat']);
     await t.pumpWidget(const SizedBox());
   });
 }

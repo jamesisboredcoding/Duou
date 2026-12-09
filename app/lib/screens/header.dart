@@ -14,7 +14,7 @@ class BlueHeader extends StatelessWidget {
         child: Stack(children: [
           if (peek != null) Positioned(right: -10, bottom: 0, width: 140, height: 74, child: peek!),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 24, 28),
+            padding: const EdgeInsets.fromLTRB(16, 14, 24, 28),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Padding(
                 padding: const EdgeInsets.only(left: 8),

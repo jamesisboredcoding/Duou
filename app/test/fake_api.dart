@@ -9,14 +9,17 @@ class FakeApi extends DuouApi {
   Future<bool> restore() async => signedIn.value = true;
 
   @override
-  Future<Map<String, dynamic>> me() async => {'email': 'me@test.local', 'owner': true, 'pc_online': false, 'settings': <String, dynamic>{}};
+  Future<Map<String, dynamic>> me() async => {'email': 'me@test.local', 'owner': true, 'settings': <String, dynamic>{}};
 
   @override
   Future<Map<String, dynamic>> memory() async => {'facts': [], 'threads': []};
 
   @override
   Future<HomeData> home() async => (
-        open: [(chatId: 'c1', title: 'Berlin trip', looseEnd: 'Check-in opens at 10:05')],
+        approvals: <ApprovalEvent>[],
+        brief: [
+          (text: 'Check-in for Berlin opens at 10:05.', chip: (label: 'window seat', prompt: 'Check in for Berlin with a window seat', chatId: null)),
+        ],
         done: <({String chatId, String done, String headline})>[],
         news: <NewsItem>[],
       );

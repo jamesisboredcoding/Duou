@@ -27,8 +27,18 @@ class StepEvent extends AiEvent {
 }
 
 class ApprovalEvent extends AiEvent {
-  const ApprovalEvent(this.id, this.title, this.detail);
+  const ApprovalEvent(this.id, this.title, this.detail, {this.chatId = ''});
   final String id, title, detail;
+
+  /// Set when it comes from Home rather than the chat it belongs to.
+  final String chatId;
+}
+
+/// Something Duou wants done on this phone (open an app, set an alarm…); see phone.dart.
+class PhoneEvent extends AiEvent {
+  const PhoneEvent(this.id, this.args);
+  final String id;
+  final Map<String, dynamic> args;
 }
 
 class AnswerEvent extends AiEvent {
@@ -57,8 +67,11 @@ class ApiError implements Exception {
 }
 
 typedef NewsItem = ({String title, String link, String source, String topic, String reason});
+/// A sentence of the Home brief, with an optional thing Duou offers to do.
+typedef Sentence = ({String text, ({String label, String prompt, String? chatId})? chip});
 typedef HomeData = ({
-  List<({String chatId, String title, String looseEnd})> open,
+  List<ApprovalEvent> approvals,
+  List<Sentence> brief,
   List<({String chatId, String done, String headline})> done,
   List<NewsItem> news,
 });
@@ -157,6 +170,8 @@ class DuouApi {
     }
   }
 
+  /// The owner's Claude subscription limits: session and week, each {percent, resets} or null.
+  Future<Map<String, dynamic>> usage() => _call('GET', '/usage');
   Future<Map<String, dynamic>> me() => _call('GET', '/me');
   Future<Map<String, dynamic>> memory() => _call('GET', '/memory');
   Future<Map<String, dynamic>> saveSettings(Map<String, dynamic> patch) => _call('PUT', '/settings', patch);
@@ -171,6 +186,11 @@ class DuouApi {
 
   /// Unanswered after a few minutes, the server counts it as a no.
   Future<void> approve(String chatId, String id, bool allow) => _call('POST', '/approve', {'chat_id': chatId, 'id': id, 'allow': allow});
+
+  /// Tells the server what came of a [PhoneEvent].
+  Future<void> phoneResult(String chatId, String id, bool ok, String text) =>
+      _call('POST', '/phone', {'chat_id': chatId, 'id': id, 'ok': ok, 'text': text});
+
 
   Future<List<PastTurn>> history(String chatId) async {
     final r = await _call('GET', '/chats/$chatId');
@@ -188,7 +208,16 @@ class DuouApi {
     final r = await _call('GET', '/home');
     List<Map<String, dynamic>> list(String k) => (r[k] as List? ?? const []).cast<Map<String, dynamic>>();
     return (
-      open: [for (final t in list('open')) (chatId: _s(t['chat_id']), title: _s(t['title']), looseEnd: _s(t['loose_end']))],
+      approvals: [for (final a in list('approvals')) ApprovalEvent(_s(a['id']), _s(a['title']), _s(a['detail']), chatId: _s(a['chat_id']))],
+      brief: [
+        for (final s in list('brief'))
+          (
+            text: _s(s['text']),
+            chip: s['chip'] is Map<String, dynamic>
+                ? (label: _s(s['chip']['label']), prompt: _s(s['chip']['prompt']), chatId: _o(s['chip']['chat_id']))
+                : null,
+          ),
+      ],
       done: [for (final t in list('done')) (chatId: _s(t['chat_id']), done: _s(t['done']), headline: _s(t['headline']))],
       news: [for (final m in list('news')) _news(m)],
     );
@@ -246,6 +275,7 @@ AiEvent? parseEvent(Map<String, dynamic> m) => switch (m['type']) {
       'chat' => ChatStarted(_o(m['chat_id']), _s(m['where'])),
       'step' => StepEvent(_s(m['label']), code: _o(m['code'])),
       'approval' => ApprovalEvent(_s(m['id']), _s(m['title']), _s(m['detail'])),
+      'phone' => PhoneEvent(_s(m['id']), m),
       'answer' => AnswerEvent(answerFromJson(m)),
       'error' => ErrorEvent(_s(m['message'])),
       _ => null,
