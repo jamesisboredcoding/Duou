@@ -108,7 +108,7 @@ async function home(user: User) {
 
 async function exportAll(user: User) {
   const id = user.id;
-  const [[profile], facts, chats, turns, threads, reminders, feeds, interests, news_matches, know_how] = await Promise.all([
+  const [[profile], facts, chats, turns, threads, reminders, feeds, interests, news_matches, know_how, spend] = await Promise.all([
     sql()`select email, settings, created_at from users where id = ${id}`,
     sql()`select text, created_at from facts where user_id = ${id}`,
     sql()`select id, "where", model, title, created_at from chats where user_id = ${id}`,
@@ -119,8 +119,9 @@ async function exportAll(user: User) {
     sql()`select topic, created_at from interests where user_id = ${id}`,
     sql()`select item_id, topic, reason, created_at from news_matches where user_id = ${id}`,
     sql()`select topic, how, updated_at from know_how where user_id = ${id}`,
+    sql()`select brain, job, cents, at from spend where user_id = ${id} order by at`,
   ]);
-  return { exported_at: new Date().toISOString(), profile, facts, chats, turns, threads, reminders, feeds, interests, news_matches, know_how };
+  return { exported_at: new Date().toISOString(), profile, facts, chats, turns, threads, reminders, feeds, interests, news_matches, know_how, spend };
 }
 
 async function signIn(res: ServerResponse, userId: string) {
@@ -181,6 +182,12 @@ const route = async (req: IncomingMessage, res: ServerResponse) => {
     const merged = mergeSettings(await settings(user.id), await readJson(req));
     await sql()`update users set settings = ${sql().json(merged as never)} where id = ${user.id}`;
     return json(res, 200, merged);
+  }
+  if (method === "GET" && url.pathname === "/spend") {
+    if (!user.owner) return json(res, 403, { error: "Only the owner sees what this Duou spends" });
+    const rows = await sql()<{ brain: string; cents: number }[]>`
+      select brain, sum(cents)::float8 as cents from spend where at > now() - interval '30 days' group by brain`;
+    return json(res, 200, Object.fromEntries(rows.map((r) => [r.brain, r.cents])));
   }
   if (method === "GET" && url.pathname === "/usage") {
     if (!user.owner) return json(res, 403, { error: "Only the owner's Claude login is on this server" });

@@ -89,6 +89,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                           if (app.owner && app.brain == 'claude_subscription') const _SubscriptionUsage(),
                           if (app.owner) ...[
+                            const SectionTitle('AI spend', sub: 'Last 30 days, for everyone on this Duou, at list prices.'),
+                            const _Spend(),
+                          ],
+                          if (app.owner) ...[
                             const SectionTitle(
                               'Advanced',
                               sub: 'Who does the small background jobs, for everyone on this Duou. What goes to GPT may be used by OpenAI to train.',
@@ -405,4 +409,48 @@ class _SubscriptionUsageState extends State<_SubscriptionUsage> {
           ),
         ]),
       );
+}
+
+/// Model spend by brain over the last 30 days, from the server's log of every call.
+class _Spend extends StatefulWidget {
+  const _Spend();
+
+  @override
+  State<_Spend> createState() => _SpendState();
+}
+
+class _SpendState extends State<_Spend> {
+  late final _spend = ai.spend();
+
+  static String _usd(Object? cents) => '\$${((cents as num? ?? 0) / 100).toStringAsFixed(2)}';
+
+  @override
+  Widget build(BuildContext context) => SectionCard(children: [
+        FutureBuilder(
+          future: _spend,
+          builder: (context, snap) {
+            if (snap.hasError) return RowTile(icon: Icons.error_outline_rounded, title: 'Couldn\'t load spend', subtitle: '${snap.error}');
+            final s = snap.data;
+            if (s == null) return const RowTile(icon: Icons.hourglass_empty_rounded, title: 'Adding it up…');
+            return Column(children: [
+              RowTile(
+                  icon: Icons.bolt_rounded,
+                  title: 'Claude API',
+                  subtitle: 'Paid from the server\'s API key, chats and background jobs',
+                  trailing: Text(_usd(s['claude_api']), style: body(16, weight: FontWeight.w700))),
+              RowTile(
+                  icon: Icons.person_outline_rounded,
+                  title: 'My Claude',
+                  subtitle: 'Covered by your subscription; what it would have cost on the API',
+                  trailing: Text(_usd(s['claude_subscription']), style: body(16, weight: FontWeight.w700, color: C.muted))),
+              if (app.gpt || s['openai'] != null)
+                RowTile(
+                    icon: Icons.auto_awesome_outlined,
+                    title: 'GPT',
+                    subtitle: 'At list price; free daily tokens aren\'t subtracted',
+                    trailing: Text(_usd(s['openai']), style: body(16, weight: FontWeight.w700))),
+            ]);
+          },
+        ),
+      ]);
 }

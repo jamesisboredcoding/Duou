@@ -22,7 +22,7 @@ export async function cliTurn(o: { model: string; session: string | null; prompt
   turns.set(token, o.exec);
   try {
     const url = `http://127.0.0.1:${process.env.PORT ?? 8787}/mcp/${token}`;
-    let result: { is_error?: boolean; result?: string; session_id?: string } | undefined;
+    let result: { is_error?: boolean; result?: string; session_id?: string; total_cost_usd?: number } | undefined;
     for await (const e of claude.messages.stream({
       model: o.model,
       system: SYSTEM_PROMPT,
@@ -35,7 +35,8 @@ export async function cliTurn(o: { model: string; session: string | null; prompt
       if (e.type === "result") result = e as typeof result;
     }
     if (!result || result.is_error) throw new Error(`Claude Code failed: ${result?.result ?? "no answer. Is the claude CLI installed and logged in here?"}`);
-    return { session: result.session_id ?? null, text: result.result ?? "" };
+    // What the turn would have cost on the API; the subscription covers it.
+    return { session: result.session_id ?? null, text: result.result ?? "", cents: (result.total_cost_usd ?? 0) * 100 };
   } finally {
     turns.delete(token);
   }

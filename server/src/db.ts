@@ -115,6 +115,14 @@ export function inQuietHours(s: Settings, offsetMin: number | null, now = new Da
 export const isBriefTime = (s: Settings, offsetMin: number | null, now = new Date()) =>
   s.morning_brief !== null && localMinutes(offsetMin, now) === hm(s.morning_brief);
 
+/** Logs what a model call cost, at list prices. Never fails the caller. */
+export function recordSpend(userId: string | null, brain: string, job: string, cents: number) {
+  if (!(cents > 0)) return;
+  sql()`insert into spend (user_id, brain, job, cents) values (${userId}, ${brain}, ${job}, ${cents})`.catch((e) =>
+    console.warn("[spend] not recorded", e instanceof Error ? e.message : e),
+  );
+}
+
 /** The owner's picks in Settings → Advanced; they apply to everyone, since the server's keys pay for them. */
 export async function ownerJobs(): Promise<Settings["jobs"]> {
   const owner = (process.env.DUOU_OWNER_EMAIL ?? "").split(",")[0]!.trim().toLowerCase();
