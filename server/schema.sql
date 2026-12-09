@@ -29,6 +29,17 @@ create table if not exists know_how (
   primary key (user_id, topic)
 );
 
+-- Every model call's estimated cost, for Settings → AI spend. user_id is null for jobs shared by everyone (news).
+create table if not exists spend (
+  id bigserial primary key,
+  user_id uuid references users on delete cascade,
+  brain text not null, -- claude_api, claude_subscription or openai
+  job text not null, -- chat, routing, brief or news
+  cents real not null,
+  at timestamptz not null default now()
+);
+create index if not exists spend_at on spend (at);
+
 create table if not exists facts (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references users on delete cascade,

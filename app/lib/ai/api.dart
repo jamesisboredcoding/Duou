@@ -171,6 +171,8 @@ class DuouApi {
   }
 
   /// The owner's Claude subscription limits: session and week, each {percent, resets} or null.
+  /// What this Duou spent on models in the last 30 days, in US cents by brain. Owner only.
+  Future<Map<String, dynamic>> spend() => _call('GET', '/spend');
   Future<Map<String, dynamic>> usage() => _call('GET', '/usage');
   Future<Map<String, dynamic>> me() => _call('GET', '/me');
   Future<Map<String, dynamic>> memory() => _call('GET', '/memory');

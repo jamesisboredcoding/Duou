@@ -54,6 +54,12 @@ async function responses(body: Record<string, unknown>): Promise<Response> {
   return out;
 }
 
+/** US cents for one response, at the prices above. */
+export const openaiCents = (u: Response["usage"] = {}) => {
+  const cached = u.input_tokens_details?.cached_tokens ?? 0;
+  return (((u.input_tokens ?? 0) - cached) * IN + cached * CACHED + (u.output_tokens ?? 0) * OUT) / 1_000_000;
+};
+
 const outputText = (output: Item[]) =>
   output.flatMap((o) => (o.type === "message" ? ((o.content as Item[] | undefined) ?? []) : [])).flatMap((c) => (c.type === "output_text" ? [String(c.text)] : [])).join("");
 
@@ -66,7 +72,8 @@ export async function openaiJson(o: { system: string; input: string; schema: Rec
     store: false,
     text: { format: { type: "json_schema", name: "result", schema: o.schema, strict: true } },
   });
-  return outputText(r.output ?? []) || "{}";
+  // shortcut: priced like OPENAI_MODEL, which overstates a cheaper small model; add its own prices if that matters.
+  return { text: outputText(r.output ?? []) || "{}", cents: openaiCents(r.usage) };
 }
 
 export function openaiBrain(items: Item[]): Brain {
@@ -91,9 +98,7 @@ export function openaiBrain(items: Item[]): Brain {
         if (o.type === "function_call") calls.push({ id: String(o.call_id), name: String(o.name), input: parse(o.arguments) });
         if (o.type === "web_search_call") step(`Searching for ${String((o.action as { query?: string } | undefined)?.query ?? "the web").slice(0, 48)}`);
       }
-      const u = body.usage ?? {};
-      const cached = u.input_tokens_details?.cached_tokens ?? 0;
-      const cents = (((u.input_tokens ?? 0) - cached) * IN + cached * CACHED + (u.output_tokens ?? 0) * OUT) / 1_000_000;
+      const cents = openaiCents(body.usage);
       return { calls, text, cents, refused: output.some((o) => o.type === "message" && (o.content as Item[] | undefined)?.some((c) => c.type === "refusal")) };
     },
     reply(results) {

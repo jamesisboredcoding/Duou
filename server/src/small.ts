@@ -1,5 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import { ownerJobs, type Settings } from "./db.ts";
+import { PRICES } from "./agent.ts";
+import { ownerJobs, recordSpend, type Settings } from "./db.ts";
 import { OPENAI_SMALL_MODEL, openaiJson } from "./openai.ts";
 
 /**
@@ -11,7 +12,11 @@ export async function smallJson(
   job: keyof Settings["jobs"],
   o: { system: string; input: string; schema: Record<string, unknown>; maxTokens: number },
 ) {
-  if ((await ownerJobs())[job] === "openai" && OPENAI_SMALL_MODEL && process.env.OPENAI_API_KEY) return openaiJson(o);
+  if ((await ownerJobs())[job] === "openai" && OPENAI_SMALL_MODEL && process.env.OPENAI_API_KEY) {
+    const r = await openaiJson(o);
+    recordSpend(null, "openai", job, r.cents);
+    return r.text;
+  }
   const res = await client.messages.create({
     model: "claude-haiku-5-5",
     max_tokens: o.maxTokens,
@@ -20,5 +25,7 @@ export async function smallJson(
     system: o.system,
     messages: [{ role: "user", content: o.input }],
   });
+  const p = PRICES["claude-haiku-5-5"]!, u = res.usage;
+  recordSpend(null, "claude_api", job, ((u.input_tokens ?? 0) * p.input + (u.cache_read_input_tokens ?? 0) * p.cacheRead + (u.output_tokens ?? 0) * p.output) / 1_000_000);
   return res.content.find((b) => b.type === "text")?.text ?? "{}";
 }

@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { randomUUID } from "node:crypto";
 import { COMPLEX_MODEL, DEFAULT_MODEL, PRICES, SYSTEM_PROMPT, TOOLS, type Brain, type Call } from "./agent.ts";
 import { cliTurn } from "./cli.ts";
-import { memory, settings, sql, type Memory, type Settings, type User } from "./db.ts";
+import { memory, recordSpend, settings, sql, type Memory, type Settings, type User } from "./db.ts";
 import { follow, unfollow } from "./news.ts";
 import { closeOpenAI, OPENAI_MODEL, openaiBrain, openaiMessage } from "./openai.ts";
 import { notify } from "./push.ts";
@@ -194,6 +194,8 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
   send({ type: "chat", chat_id: chat.id, where: "cloud" });
 
   const gpt = isGpt(chat.model);
+  const costBefore = chat.cost;
+  let cliCents = 0;
   // Only the owner's chats run on the owner's subscription. Claude Code here takes text only, so files go through the API.
   const viaCli = !gpt && prefs.brain === "claude_subscription" && user.owner && !files.length;
   // GPT never sees the phone's position: it writes &location& and the tools fill it in.
@@ -219,6 +221,7 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
     if (viaCli) {
       const r = await cliTurn({ model: chat.model, session: chat.session, prompt: `${context}\n\n${req.message}`, exec, step });
       chat.session = r.session;
+      cliCents = r.cents;
       out.text = r.text;
     } else {
       const brain = gpt
@@ -256,6 +259,8 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
     throw e;
   } finally {
     busy.delete(chat.id);
+    // Logged even when the turn failed: the calls that ran were still paid for.
+    recordSpend(user.id, viaCli ? "claude_subscription" : gpt ? "openai" : "claude_api", "chat", viaCli ? cliCents : chat.cost - costBefore);
     if (!failed) {
       await (history
         ? sql()`update chats set messages = ${sql().json(history as never)}, cost_cents = ${chat.cost} where id = ${chat.id}`

@@ -179,6 +179,7 @@ export const COMPLEX_MODEL = "claude-opus-5-5";
 export const PRICES: Record<string, { input: number; output: number; cacheRead: number }> = {
   "claude-sonnet-5-5": { input: 200, output: 1000, cacheRead: 10 },
   "claude-opus-5-5": { input: 400, output: 2000, cacheRead: 20 },
+  "claude-haiku-5-5": { input: 100, output: 500, cacheRead: 10 },
 };
 
 /** One tool call, whichever model made it. */
