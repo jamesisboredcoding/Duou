@@ -3,12 +3,14 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { brief } from "./brief.ts";
 import { decide, Forbidden, phoneDone, runTurn, waiting, type TurnRequest } from "./chat.ts";
 import { checkPassword, checkSignup, failed, hashPassword, hashToken, lockedOut, newToken } from "./auth.ts";
-import { authorize, mergeSettings, migrate, ownsChat, settings, sql, type User } from "./db.ts";
+import { authorize, mergeSettings, migrate, ownerJobs, ownsChat, settings, sql, type User } from "./db.ts";
+import { addAccount, deleteAccount, listAccounts, startMailWatch } from "./mail.ts";
 import { news, startPolling } from "./news.ts";
 import { OPENAI_MODEL } from "./openai.ts";
 import { mcp, subscriptionUsage } from "./cli.ts";
 import { addDevice, notify } from "./push.ts";
 import { startSchedule } from "./schedule.ts";
+import { deleteSecret, KINDS, listSecrets, saveSecret, slug, type Kind } from "./secrets.ts";
 
 await migrate(); // fails at startup, not on the first request, if Postgres isn't reachable
 const client = new Anthropic();
@@ -76,7 +78,7 @@ async function chat(req: IncomingMessage, res: ServerResponse, user: User) {
 
 /** Home: what's waiting on you, a short brief Duou writes from your open topics, reminders and news, and what finished. */
 async function home(user: User) {
-  const [[me], open, reminders, done, feed] = await Promise.all([
+  const [[me], open, reminders, done, feed, mail, jobs] = await Promise.all([
     sql()<{ tz_offset_min: number | null }[]>`select tz_offset_min from users where id = ${user.id}`,
     sql()<{ chat_id: string; title: string; summary: string; loose_end: string }[]>`
       select chat_id, title, summary, loose_end from threads
@@ -90,6 +92,9 @@ async function home(user: User) {
         and t.created_at > coalesce(u.last_seen, now() - interval '1 day')
       order by t.created_at desc limit 10`,
     news(user.id),
+    sql()<{ sender: string; subject: string; why: string }[]>`select sender, subject, why from mail_alerts
+      where user_id = ${user.id} and at > now() - interval '2 days' order by at desc limit 4`,
+    ownerJobs(),
   ]);
   const offset = me?.tz_offset_min ?? 0;
   const local = (d: Date) => new Date(d.getTime() + offset * 60_000).toISOString().slice(0, 16).replace("T", " ");
@@ -101,6 +106,8 @@ async function home(user: User) {
     reminders: reminders.map((r) => ({ at: local(r.at), title: r.title })),
     done: finished,
     news: matches.map((m) => ({ title: m.title, source: m.source, topic: m.topic, link: m.link })),
+    // Email is sensitive: it only goes into the brief when the brief's model may read it.
+    mail: jobs.brief === "claude" || jobs.sensitive === "openai" ? [...mail] : [],
   });
   await sql()`update users set last_seen = now() where id = ${user.id}`;
   return { approvals: waiting(user.id), brief: sentences, done: finished, news: matches };
@@ -108,7 +115,7 @@ async function home(user: User) {
 
 async function exportAll(user: User) {
   const id = user.id;
-  const [[profile], facts, chats, turns, threads, reminders, feeds, interests, news_matches, know_how, spend] = await Promise.all([
+  const [[profile], facts, chats, turns, threads, reminders, feeds, interests, news_matches, know_how, spend, secrets, mail_accounts] = await Promise.all([
     sql()`select email, settings, created_at from users where id = ${id}`,
     sql()`select text, created_at from facts where user_id = ${id}`,
     sql()`select id, "where", model, title, created_at from chats where user_id = ${id}`,
@@ -120,8 +127,10 @@ async function exportAll(user: User) {
     sql()`select item_id, topic, reason, created_at from news_matches where user_id = ${id}`,
     sql()`select topic, how, updated_at from know_how where user_id = ${id}`,
     sql()`select brain, job, cents, at from spend where user_id = ${id} order by at`,
+    sql()`select kind, label, updated_at from secrets where user_id = ${id}`, // names only: an export file shouldn't carry passwords
+    sql()`select label, address, imap_host, smtp_host, created_at from mail_accounts where user_id = ${id}`,
   ]);
-  return { exported_at: new Date().toISOString(), profile, facts, chats, turns, threads, reminders, feeds, interests, news_matches, know_how, spend };
+  return { exported_at: new Date().toISOString(), profile, facts, chats, turns, threads, reminders, feeds, interests, news_matches, know_how, spend, secrets, mail_accounts };
 }
 
 async function signIn(res: ServerResponse, userId: string) {
@@ -212,6 +221,45 @@ const route = async (req: IncomingMessage, res: ServerResponse) => {
     else await sql()`delete from facts where user_id = ${user.id} and text = ${text}`;
     return json(res, 200, { ok: true });
   }
+  if (url.pathname === "/mail") {
+    if (method === "GET") return json(res, 200, { accounts: await listAccounts(user.id) });
+    const b = await readJson(req);
+    if (method === "DELETE") {
+      await deleteAccount(user.id, str(b.label) ?? "");
+      return json(res, 200, { ok: true });
+    }
+    if (method === "POST") {
+      try {
+        return json(res, 200, { ok: true, label: await addAccount(user.id, b as never) });
+      } catch (e) {
+        return json(res, 400, { error: e instanceof Error ? e.message : "Couldn't add it" });
+      }
+    }
+  }
+  if (url.pathname === "/secrets") {
+    try {
+      if (method === "GET") return json(res, 200, { secrets: await listSecrets(user.id) });
+      const b = await readJson(req);
+      const kind = b.kind as Kind, label = slug(str(b.label) ?? "");
+      if (!KINDS.includes(kind) || !label) return json(res, 400, { error: "kind (billing or passwords) and label are required" });
+      if (method === "DELETE") {
+        await deleteSecret(user.id, kind, label);
+        return json(res, 200, { ok: true });
+      }
+      if (method === "PUT") {
+        const raw = b.fields && typeof b.fields === "object" ? Object.entries(b.fields as Record<string, unknown>) : [];
+        const fields = Object.fromEntries(
+          raw.map(([k, v]) => [slug(k), typeof v === "string" ? v.trim() : ""]).filter(([k, v]) => k && v && v.length <= 1000),
+        );
+        if (!Object.keys(fields).length || raw.length > 12) return json(res, 400, { error: "fields: 1 to 12 named text values" });
+        await saveSecret(user.id, kind, label, fields, b.merge === true);
+        return json(res, 200, { ok: true, label });
+      }
+    } catch (e) {
+      // Most likely DUOU_SECRET_KEY is missing; the message says what to set.
+      return json(res, 503, { error: e instanceof Error ? e.message : "Secrets aren't available" });
+    }
+  }
   if (method === "PATCH" && url.pathname === "/threads") {
     const b = await readJson(req);
     const chatId = str(b.chat_id);
@@ -267,4 +315,5 @@ createServer(async (req, res) => {
   }
 }).listen(PORT, HOST, () => console.log(`Duou server on http://${HOST}:${PORT}`));
 startPolling(client);
+startMailWatch(client);
 startSchedule();

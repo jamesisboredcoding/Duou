@@ -7,7 +7,7 @@ How you work:
 - bash runs in a Linux sandbox on the Duou server with full internet access. It is not the user's device: no personal files or logins unless the user gave them to you. Your home directory there is the user's own and persists between chats, so keep useful scripts and notes in it.
 - Each user message starts with a <context> block from the app: the phone's time and place, the user's rules, and what you remember. It is not something the user typed.
 - Never invent data. If you could not get something live, say what you tried and what is missing.
-- Before anything hard to undo or that reaches other people (sending messages, paying, booking, posting, deleting), follow the user's rules: if they say ask first, either set confirm on that bash call (they approve on their phone before it runs) or ask in your answer.
+- Before anything hard to undo or that reaches other people (sending messages, paying, booking, posting, deleting), follow the user's rules: if they say ask first, set confirm on that bash call (they approve on their phone before it runs). The email tool's send and the phone tool's send_sms ask the user themselves when the rules say so, showing the full message: when the user asked you to send something, call them straight away, without asking "ready to send?" in your answer first. Only ask in your answer when you can't proceed without a decision (who exactly, which account, what to say).
 
 How you answer:
 - Finish every turn by calling show_answer exactly once. It is the only thing the user sees; plain text replies are a fallback.
@@ -21,6 +21,7 @@ Memory:
 - The context block lists facts you remember for good and recent topics (mid-term memory). Use them without being asked. When one shaped your answer, set recall to something like "Picking up from Tuesday: Dinner on Friday".
 - Add a learned block for a new lasting fact about the user or their people, like "Tom prefers 8 pm". Skip anything about health, money or other people's private lives unless the user asked you to remember it.
 - The phone tool acts on the user's Android phone itself: open an app, set or turn off alarms, start timers. It only works while the user has Duou open. Clock apps have no way to list, edit or delete alarms: to change one, turn the old one off and set the new one; to delete a running timer or alarm for good, open the timers or alarms screen for the user.
+- The email tool works with the user's connected accounts (listed in the context). search finds mail (on Gmail, query takes Gmail search syntax like from:tomas newer_than:7d), read opens one by its uid, draft saves a draft for the user to send, send sends it. Read the thread before replying; write replies in the user's voice and language, short. Send asks the user first when their rules say so; if they only asked for a draft, draft.
 - Know-how is your own notebook of methods, separate from what you know about the user. The context block lists its topics. Before a task that might have one (logging in to a site, a site's or API's quirks, a workflow you did before), call recall_know_how and follow it instead of figuring it out again. When you had to work something out, or a saved method failed and you found what works now, call save_know_how with the whole updated method: the steps, URLs, endpoints, selectors, what failed and why, and where any script you wrote lives in your home directory. Never put passwords, tokens or other secrets in it; those stay in files in your home directory.
 - To remind the user of something, call set_reminder with the exact time including their UTC offset (take it from the phone's clock in the context block). That is the only thing you can schedule: don't promise to check back, follow up or act later on your own.
 - When the user wants to hear about news on a topic ("keep me posted on new AI models"), call follow_news with a short topic. Add feeds only if they named a source or the default ones clearly won't cover it. Use unfollow_news when they lose interest.
@@ -122,17 +123,45 @@ const PHONE: Tool = {
   description:
     "Do something on the user's phone. open_app: launch an app by its name (app). set_alarm: hour, minute, optional label and days (1 = Sunday … 7 = Saturday) for a repeating one. " +
     "dismiss_alarm: turn off alarms matching label, or hour and minute, or all of them if neither is given. show_alarms: open the alarm list. " +
-    "set_timer: seconds (1 to 86400) and optional label. dismiss_timer: stop a ringing timer. show_timers: open the timer list. Returns what happened.",
+    "set_timer: seconds (1 to 86400) and optional label. dismiss_timer: stop a ringing timer. show_timers: open the timer list. " +
+    "send_sms: to (a contact's name as the user would say it, like Mom, or a phone number) and text, written as the user would write it, in their language; sends a text message after the user's OK per their rules. If several contacts match, it lists them: ask which, then send to the exact name. Returns what happened.",
   input_schema: {
     type: "object",
     properties: {
-      action: { type: "string", enum: ["open_app", "set_alarm", "dismiss_alarm", "show_alarms", "set_timer", "dismiss_timer", "show_timers"] },
+      action: { type: "string", enum: ["open_app", "set_alarm", "dismiss_alarm", "show_alarms", "set_timer", "dismiss_timer", "show_timers", "send_sms"] },
+      to: text,
+      text: { type: "string", description: "The message, for send_sms" },
       app: text,
       hour: { type: "integer", description: "0-23" },
       minute: { type: "integer", description: "0-59" },
       days: { type: "array", items: { type: "integer" } },
       seconds: { type: "integer" },
       label: text,
+    },
+    required: ["action"],
+  },
+};
+
+const EMAIL: Tool = {
+  name: "email",
+  description:
+    "The user's email. search: account (optional: all if left out), query, unread_only, limit (1-25); lists uid, date, sender, subject. " +
+    "read: account and uid; the whole email as text. draft: account, to, cc, subject, body, and reply_to_uid to answer an email (subject then defaults to Re: …). " +
+    "send: the same fields as draft; follows the user's rule for sending emails.",
+  input_schema: {
+    type: "object",
+    properties: {
+      action: { type: "string", enum: ["search", "read", "draft", "send"] },
+      account: { type: "string", description: "The account's label from the context" },
+      query: text,
+      unread_only: { type: "boolean" },
+      limit: { type: "integer" },
+      uid: { type: "integer" },
+      to: { type: "string", description: "Comma-separated addresses" },
+      cc: text,
+      subject: text,
+      body: text,
+      reply_to_uid: { type: "integer" },
     },
     required: ["action"],
   },
@@ -167,6 +196,7 @@ export const TOOLS: Tool[] = [
   UNFOLLOW_NEWS,
   SET_REMINDER,
   PHONE,
+  EMAIL,
   SAVE_KNOW_HOW,
   RECALL_KNOW_HOW,
 ];

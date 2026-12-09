@@ -1,22 +1,30 @@
 package dev.duou.duou
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.media.AudioAttributes
 import android.net.Uri
+import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.ContactsContract.CommonDataKinds.Phone as P
+import android.telephony.SmsManager
 import android.content.Intent
 import android.provider.AlarmClock
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
+private const val PERMISSIONS = 7
+
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
         chimeChannel()
         MethodChannel(engine.dartExecutor.binaryMessenger, "duou/phone").setMethodCallHandler { call, result ->
+            val args = call.arguments as Map<*, *>
+            if (args["action"] == "send_sms") return@setMethodCallHandler sendSms(args, result) // may wait for a permission
             try {
                 result.success(run(call.arguments as Map<*, *>))
             } catch (e: ActivityNotFoundException) {
@@ -36,6 +44,69 @@ class MainActivity : FlutterActivity() {
         val quiet = NotificationChannel("duou_quiet", "Duou (silent)", NotificationManager.IMPORTANCE_HIGH)
         quiet.setSound(null, null)
         getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(chime, quiet))
+    }
+
+    private var permissionWaiter: ((Boolean) -> Unit)? = null
+
+    private fun withPermissions(perms: Array<String>, then: (Boolean) -> Unit) {
+        val missing = perms.filter { Build.VERSION.SDK_INT >= 23 && checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) return then(true)
+        permissionWaiter = then
+        requestPermissions(missing.toTypedArray(), PERMISSIONS)
+    }
+
+    override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, perms, results)
+        if (code != PERMISSIONS) return
+        permissionWaiter?.invoke(results.isNotEmpty() && results.all { it == PackageManager.PERMISSION_GRANTED })
+        permissionWaiter = null
+    }
+
+    /** Texts a contact (by name, as saved) or a number. Says only the contact's name back, never the number. */
+    private fun sendSms(a: Map<*, *>, result: MethodChannel.Result) {
+        val to = (a["to"] as? String)?.trim().orEmpty()
+        val text = (a["text"] as? String)?.trim().orEmpty()
+        if (to.isEmpty() || text.isEmpty()) return result.error("bad_input", "to and text are required", null)
+        val isNumber = Regex("^[+\\d][\\d\\s()-]{4,}$").matches(to)
+        val perms = if (isNumber) arrayOf(Manifest.permission.SEND_SMS) else arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.READ_CONTACTS)
+        withPermissions(perms) { granted ->
+            if (!granted) {
+                if (isNumber) return@withPermissions result.success(composeSms(to, text))
+                return@withPermissions result.error("denied", "Duou isn't allowed to send texts or read contacts. The user can allow both in the phone's settings for Duou.", null)
+            }
+            val (name, number) = if (isNumber) Pair(to, to) else {
+                val found = findContact(to)
+                val exact = found.filter { it.first.equals(to, ignoreCase = true) }.ifEmpty { found }
+                val names = exact.map { it.first }.distinct()
+                when {
+                    exact.isEmpty() -> return@withPermissions result.error("no_contact", "No contact matches \"$to\". Ask the user how it's saved.", null)
+                    names.size > 1 -> return@withPermissions result.error("ambiguous", "Several contacts match: ${names.take(8).joinToString(", ")}. Ask which one.", null)
+                    else -> exact.first()
+                }
+            }
+            try {
+                val sms = if (Build.VERSION.SDK_INT >= 31) getSystemService(SmsManager::class.java) else @Suppress("DEPRECATION") SmsManager.getDefault()
+                sms.sendMultipartTextMessage(number, null, sms.divideMessage(text), null, null)
+                result.success("Text sent to $name.")
+            } catch (e: Exception) {
+                // Dual-SIM phones with no default SIM, or MIUI blocking it: let the messages app do it.
+                result.success(composeSms(number, text, name))
+            }
+        }
+    }
+
+    private fun composeSms(number: String, text: String, name: String = number): String {
+        startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(number))).putExtra("sms_body", text).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return "Couldn't send it directly, so I opened the messages app with the text to $name filled in. The user has to tap send."
+    }
+
+    /** Contacts whose name matches, as (name, number); a contact's mobile number comes first. */
+    private fun findContact(query: String): List<Pair<String, String>> {
+        val out = mutableListOf<Triple<String, String, Boolean>>()
+        contentResolver.query(Uri.withAppendedPath(P.CONTENT_FILTER_URI, Uri.encode(query)), arrayOf(P.DISPLAY_NAME, P.NUMBER, P.TYPE), null, null, null)?.use { c ->
+            while (c.moveToNext()) out += Triple(c.getString(0) ?: continue, c.getString(1) ?: continue, c.getInt(2) == P.TYPE_MOBILE)
+        }
+        return out.sortedByDescending { it.third }.distinctBy { it.first }.map { it.first to it.second }
     }
 
     /** Does one phone tool call and says what happened, for Claude to read. */

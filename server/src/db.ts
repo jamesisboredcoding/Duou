@@ -22,7 +22,10 @@ export interface Settings {
   /** What runs the chats. claude_subscription is the owner's own Claude login through Claude Code. */
   brain: (typeof BRAINS)[number];
   /** Owner only, for the whole server: who does the small background jobs. */
-  jobs: Record<"routing" | "brief" | "news", "claude" | "openai">;
+  /** sensitive: whatever reads email and other private content, in chats and in the inbox watcher. */
+  jobs: Record<"routing" | "brief" | "news" | "sensitive", "claude" | "openai">;
+  /** Senders and domains whose mail never reaches a model, unless the subject sounds critical. */
+  mail_block: string[];
 }
 
 export const BRAINS = ["claude_api", "claude_subscription", "openai"] as const;
@@ -42,7 +45,8 @@ export const DEFAULT_SETTINGS: Settings = {
   quiet_to: "07:00",
   morning_brief: "07:30",
   brain: "claude_api",
-  jobs: { routing: "claude", brief: "claude", news: "claude" },
+  jobs: { routing: "claude", brief: "claude", news: "claude", sensitive: "claude" },
+  mail_block: [],
 };
 
 let pool: postgres.Sql | undefined;
@@ -71,7 +75,9 @@ export async function authorize(header: string | undefined): Promise<User | { st
 
 export async function settings(userId: string): Promise<Settings> {
   const [row] = await sql()<{ settings: Partial<Settings> }[]>`select settings from users where id = ${userId}`;
-  return { ...DEFAULT_SETTINGS, ...(row?.settings ?? {}) };
+  const s = row?.settings ?? {};
+  // jobs and permissions added since the settings were saved
+  return { ...DEFAULT_SETTINGS, ...s, jobs: { ...DEFAULT_SETTINGS.jobs, ...s.jobs }, permissions: { ...DEFAULT_SETTINGS.permissions, ...s.permissions } };
 }
 
 export async function ownsChat(userId: string, chatId: string) {
@@ -84,6 +90,10 @@ export interface Memory {
   threads: { title: string; summary: string; loose_end: string | null; updated_at: string; kept: boolean }[];
   /** Topics of Duou's own know-how; the methods themselves are read with recall_know_how. */
   know_how?: string[];
+  /** Placeholder names of the user's saved secrets, like passwords.tamo.password; never the values. */
+  secrets?: string[];
+  /** Connected email accounts, as "label (address)". */
+  mail?: string[];
 }
 
 /** What goes into each turn's system message. Threads older than a month fade unless kept. */
@@ -145,6 +155,10 @@ export function mergeSettings(current: Settings, patch: Record<string, unknown>)
       const jobs = { ...current.jobs };
       for (const [job, who] of Object.entries(v)) if (job in jobs && (who === "claude" || who === "openai")) jobs[job as keyof typeof jobs] = who;
       out[k] = jobs;
+      continue;
+    }
+    if (k === "mail_block") {
+      if (Array.isArray(v)) out[k] = [...new Set(v.filter((x) => typeof x === "string").map((x: string) => x.trim().toLowerCase().replace(/^@/, "")).filter(Boolean))].slice(0, 300);
       continue;
     }
     if (k === "brain") {

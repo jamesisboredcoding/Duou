@@ -21,7 +21,7 @@ test("brief keeps real chips and drops invented chat ids", () => {
 });
 
 test("an empty day needs no brief, and the key changes with the data", () => {
-  const empty = { local_now: "2026-12-08 20:00", open: [], reminders: [], done: [], news: [] };
+  const empty = { local_now: "2026-12-08 20:00", open: [], reminders: [], done: [], news: [], mail: [] };
   assert.equal(isQuiet(empty), true);
   const withReminder = { ...empty, reminders: [{ at: "2026-12-09 14:27", title: "Bus" }] };
   assert.equal(isQuiet(withReminder), false);

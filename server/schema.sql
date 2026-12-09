@@ -29,6 +29,48 @@ create table if not exists know_how (
   primary key (user_id, topic)
 );
 
+-- The user's secrets, apart by kind (billing: cards and addresses; passwords: logins). data is the entry's
+-- fields as JSON, sealed with AES-256-GCM under DUOU_SECRET_KEY (secrets.ts). Models see only placeholders.
+create table if not exists secrets (
+  user_id uuid not null references users on delete cascade,
+  kind text not null check (kind in ('billing', 'passwords')),
+  label text not null,
+  data text not null,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, kind, label)
+);
+
+-- Email accounts over IMAP/SMTP. password is an app password, sealed like secrets. last_uid is how far the
+-- watcher has read the inbox; uid_validity changes when the server renumbers it.
+create table if not exists mail_accounts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references users on delete cascade,
+  label text not null,
+  address text not null,
+  imap_host text not null,
+  smtp_host text not null,
+  smtp_port int not null,
+  password text not null,
+  last_uid bigint,
+  uid_validity text,
+  checked_at timestamptz,
+  last_error text,
+  created_at timestamptz not null default now(),
+  unique (user_id, label)
+);
+
+-- New mail the watcher found important, for the Home brief.
+create table if not exists mail_alerts (
+  account_id uuid not null references mail_accounts on delete cascade,
+  user_id uuid not null references users on delete cascade,
+  uid bigint not null,
+  sender text not null,
+  subject text not null,
+  why text not null,
+  at timestamptz not null default now(),
+  primary key (account_id, uid)
+);
+
 -- Every model call's estimated cost, for Settings → AI spend. user_id is null for jobs shared by everyone (news).
 create table if not exists spend (
   id bigserial primary key,

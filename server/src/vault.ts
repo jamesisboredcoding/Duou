@@ -33,6 +33,11 @@ export function locationVault(loc?: { lat?: number; lon?: number }): Vault {
   return v;
 }
 
+/** One vault from several, like the location and the user's saved secrets. */
+export function mergeVaults(...vaults: Vault[]): Vault {
+  return { values: new Map(vaults.flatMap((v) => [...v.values])), near: vaults.flatMap((v) => v.near) };
+}
+
 /** Replaces known placeholders in every string of a tool call's input. Unknown ones stay as written. */
 export function fill(input: unknown, vault: Vault): unknown {
   if (typeof input === "string") return input.replace(/&([\w.]+)&/g, (m, name: string) => vault.values.get(name) ?? m);

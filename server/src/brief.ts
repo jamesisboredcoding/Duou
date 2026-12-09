@@ -15,6 +15,7 @@ export interface BriefInput {
   reminders: { at: string; title: string }[];
   done: { chat_id: string; done: string; headline: string }[];
   news: { title: string; source: string; topic: string; link: string }[];
+  mail: { sender: string; subject: string; why: string }[]; // new email the watcher judged important
 }
 
 const SCHEMA = {
@@ -46,13 +47,14 @@ Each sentence may offer one thing Duou can do next:
 - chip_label: two or three words, an action Duou would take, like "draft a reply", "the short version", "check again". Empty string for none.
 - chip_prompt: the request the user would send to start it, self-contained, naming the specifics (titles, links, times), because it may start a new chat. Empty string for none.
 - chat_id: the chat it continues, copied from the data, or empty string.
+Important new email (mail) is worth a sentence when it needs the user, with a chip like "draft a reply" whose prompt names the sender and subject.
 Mention reminders as plain facts ("I'll remind you about X at 14:27"), usually without a chip. Calm, plain words, sentence case, no emoji, no exclamation marks.`;
 
 export function briefKey(input: BriefInput) {
   return createHash("sha256").update(JSON.stringify(input)).digest("hex");
 }
 
-export const isQuiet = (i: BriefInput) => !i.open.length && !i.reminders.length && !i.done.length && !i.news.length;
+export const isQuiet = (i: BriefInput) => !i.open.length && !i.reminders.length && !i.done.length && !i.news.length && !i.mail.length;
 
 /** Returns the cached brief while its inputs are unchanged; otherwise has Haiku write a new one. */
 export async function brief(client: Anthropic, userId: string, input: BriefInput): Promise<Sentence[]> {
