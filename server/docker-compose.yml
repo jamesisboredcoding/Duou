@@ -1,5 +1,27 @@
-# Duou's database: `docker compose up -d` here. Only listens on this machine.
+# All of Duou: `docker compose up -d --build` here. Settings come from .env.
 services:
+  server:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://duou:${POSTGRES_PASSWORD}@db:5432/duou
+    ports:
+      - "127.0.0.1:8787:8787" # only this machine; the phone comes in through adb reverse or your tunnel
+    depends_on:
+      db:
+        condition: service_healthy
+      sandbox:
+        condition: service_started
+    volumes:
+      # Root-equivalent on this machine: the server is trusted, the sandbox it execs into is not.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./firebase-service-account.json:/app/firebase-service-account.json:ro
+      - duou-claude:/claude # Claude Code's login, for My Claude
+      - duou-models:/app/node_modules/@huggingface/transformers/.cache # the news embedding model
+    # SELinux (Fedora) otherwise blocks the Docker socket.
+    security_opt: [label=disable]
+
   db:
     image: postgres:17
     restart: unless-stopped
@@ -8,8 +30,31 @@ services:
       POSTGRES_DB: duou
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in server/.env}
     ports:
-      - "127.0.0.1:5433:5432"
+      - "127.0.0.1:5433:5432" # only this machine, on port 5433
     volumes:
       - duou-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "duou"]
+      interval: 2s
+      retries: 30
+
+  # Runs the agent's commands. Open internet, but its own network: it can't reach the database,
+  # and nothing from the host is mounted in. Each account is a separate Linux user with a private home.
+  sandbox:
+    build: ./sandbox
+    container_name: duou-sandbox
+    restart: unless-stopped
+    networks: [sandbox]
+    mem_limit: 2g
+    cpus: 2
+    pids_limit: 512
+    volumes:
+      - duou-homes:/home
+
 volumes:
   duou-db:
+  duou-homes:
+  duou-claude:
+  duou-models:
+networks:
+  sandbox:

@@ -1,5 +1,6 @@
 // News for you: poll feeds, embed new items locally, shortlist against followed topics, let Haiku confirm.
 import type Anthropic from "@anthropic-ai/sdk";
+import { smallJson } from "./small.ts";
 import { sql } from "./db.ts";
 import { notify } from "./push.ts";
 
@@ -78,37 +79,28 @@ interface Candidate {
 async function confirm(client: Anthropic, pairs: Candidate[]) {
   if (!pairs.length) return [];
   const list = pairs.map((p, i) => `${i}. Topic: ${p.topic}\n   Article: ${p.title}. ${p.summary.slice(0, 200)}`).join("\n");
-  const res = await client.messages.create({
-    model: "claude-haiku-5-5",
-    max_tokens: 2048,
-    thinking: { type: "disabled" },
-    output_config: {
-      effort: "low",
-      format: {
-        type: "json_schema",
-        schema: {
-          type: "object",
-          properties: {
-            matches: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: { n: { type: "integer" }, reason: { type: "string" } },
-                required: ["n", "reason"],
-                additionalProperties: false,
-              },
-            },
-          },
-          required: ["matches"],
-          additionalProperties: false,
-        },
-      },
-    },
+  const text = await smallJson(client, "news", {
     system:
       "You filter a news feed for one person. Keep an article only if it is clearly about the topic they follow, not merely the same field. reason: under 12 words, why it fits.",
-    messages: [{ role: "user", content: list }],
+    input: list,
+    maxTokens: 2048,
+    schema: {
+      type: "object",
+      properties: {
+        matches: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { n: { type: "integer" }, reason: { type: "string" } },
+            required: ["n", "reason"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["matches"],
+      additionalProperties: false,
+    },
   });
-  const text = res.content.find((b) => b.type === "text")?.text ?? "{}";
   const picked = (JSON.parse(text) as { matches?: { n: number; reason: string }[] }).matches ?? [];
   return picked.flatMap(({ n, reason }) => (pairs[n] ? [{ ...pairs[n], reason }] : []));
 }

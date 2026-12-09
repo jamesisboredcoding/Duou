@@ -17,7 +17,13 @@ export interface Settings {
   quiet_from: string | null; // "22:00"
   quiet_to: string | null; // "07:00"
   morning_brief: string | null; // "07:30", or null for off
+  /** What runs the chats. claude_subscription is the owner's own Claude login through Claude Code. */
+  brain: (typeof BRAINS)[number];
+  /** Owner only, for the whole server: who does the small background jobs. */
+  jobs: Record<"routing" | "brief" | "news", "claude" | "openai">;
 }
+
+export const BRAINS = ["claude_api", "claude_subscription", "openai"] as const;
 
 export const DEFAULT_SETTINGS: Settings = {
   learn: true,
@@ -32,6 +38,8 @@ export const DEFAULT_SETTINGS: Settings = {
   quiet_from: "22:00",
   quiet_to: "07:00",
   morning_brief: "07:30",
+  brain: "claude_api",
+  jobs: { routing: "claude", brief: "claude", news: "claude" },
 };
 
 let pool: postgres.Sql | undefined;
@@ -104,6 +112,13 @@ export function inQuietHours(s: Settings, offsetMin: number | null, now = new Da
 export const isBriefTime = (s: Settings, offsetMin: number | null, now = new Date()) =>
   s.morning_brief !== null && localMinutes(offsetMin, now) === hm(s.morning_brief);
 
+/** The owner's picks in Settings → Advanced; they apply to everyone, since the server's keys pay for them. */
+export async function ownerJobs(): Promise<Settings["jobs"]> {
+  const owner = (process.env.DUOU_OWNER_EMAIL ?? "").split(",")[0]!.trim().toLowerCase();
+  const [row] = await sql()<{ settings: Partial<Settings> | null }[]>`select settings from users where email = ${owner}`;
+  return { ...DEFAULT_SETTINGS.jobs, ...(row?.settings?.jobs ?? {}) };
+}
+
 /** Only known keys, each with the type its default has (times may be null to turn them off). */
 export function mergeSettings(current: Settings, patch: Record<string, unknown>): Settings {
   const out = { ...current } as unknown as Record<string, unknown>;
@@ -112,6 +127,16 @@ export function mergeSettings(current: Settings, patch: Record<string, unknown>)
     const v = patch[k];
     const nullable = k === "quiet_from" || k === "quiet_to" || k === "morning_brief";
     const time = typeof v === "string" && /^\d{2}:\d{2}$/.test(v);
+    if (k === "jobs" && v && typeof v === "object") {
+      const jobs = { ...current.jobs };
+      for (const [job, who] of Object.entries(v)) if (job in jobs && (who === "claude" || who === "openai")) jobs[job as keyof typeof jobs] = who;
+      out[k] = jobs;
+      continue;
+    }
+    if (k === "brain") {
+      if (BRAINS.includes(v as never)) out[k] = v;
+      continue;
+    }
     if (nullable ? v === null || time : typeof v === typeof def && v !== null) out[k] = v;
   }
   return out as unknown as Settings;

@@ -79,6 +79,9 @@ create table if not exists devices (
   created_at timestamptz not null default now()
 );
 
+-- Claude logins went through a borrowed client id; the owner's subscription now runs through Claude Code instead.
+drop table if exists oauth_tokens;
+
 -- News: items are shared, interests and matches are per person. Embeddings are 384 floats (all-MiniLM).
 create table if not exists news_items (
   id text primary key,
@@ -117,3 +120,12 @@ create table if not exists news_matches (
   created_at timestamptz not null default now(),
   primary key (user_id, item_id, topic)
 );
+
+-- The Home brief Haiku last wrote, and a hash of what it was written from.
+alter table users add column if not exists brief jsonb;
+alter table users add column if not exists brief_key text;
+
+-- The conversation as the Messages API sees it (thinking, tool calls, compaction blocks), and what it has cost.
+alter table chats add column if not exists messages jsonb not null default '[]';
+alter table chats add column if not exists cost_cents real not null default 0;
+alter table chats add column if not exists cli_session text;

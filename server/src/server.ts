@@ -1,18 +1,15 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { decide, Forbidden, pcOnline, runTurn, type TurnRequest } from "./chat.ts";
-import { loadConfig } from "./config.ts";
+import { brief } from "./brief.ts";
+import { decide, Forbidden, phoneDone, runTurn, waiting, type TurnRequest } from "./chat.ts";
 import { checkPassword, checkSignup, failed, hashPassword, hashToken, lockedOut, newToken } from "./auth.ts";
 import { authorize, mergeSettings, migrate, ownsChat, settings, sql, type User } from "./db.ts";
 import { news, startPolling } from "./news.ts";
+import { OPENAI_MODEL } from "./openai.ts";
+import { mcp, subscriptionUsage } from "./cli.ts";
 import { addDevice, notify } from "./push.ts";
 import { startSchedule } from "./schedule.ts";
 
-const cfg = loadConfig();
-if (!cfg.agentId || !cfg.cloudEnvId) {
-  console.error("Run `npm run setup` first.");
-  process.exit(1);
-}
 await migrate(); // fails at startup, not on the first request, if Postgres isn't reachable
 const client = new Anthropic();
 const PORT = Number(process.env.PORT ?? 8787);
@@ -57,7 +54,7 @@ async function chat(req: IncomingMessage, res: ServerResponse, user: User) {
     if (!res.destroyed && !res.writableEnded) res.write(`data: ${JSON.stringify(e)}\n\n`);
   };
   try {
-    const headline = await runTurn(client, cfg, user, body as unknown as TurnRequest, send, ac.signal);
+    const headline = await runTurn(client, user, body as unknown as TurnRequest, send, ac.signal);
     // Phone left mid-task (app closed, screen locked): tell it the result.
     if (ac.signal.aborted && headline) void notify(user.id, "Duou finished", headline, { kind: "done", chat_id: chatId });
     // Seen live, so it isn't news on Home: "done while you were away" is only what finished after the phone left.
@@ -69,7 +66,7 @@ async function chat(req: IncomingMessage, res: ServerResponse, user: User) {
       message:
         e instanceof Forbidden ? e.message
         : e instanceof Anthropic.APIError ? `Claude API error (${e.status})`
-        : e instanceof Error && e.message.startsWith("I can read") ? e.message
+        : e instanceof Error && /^(I can read|OpenAI|Claude Code)/.test(e.message) ? e.message
         : "Something broke on the server.",
     });
     send({ type: "done" });
@@ -77,27 +74,36 @@ async function chat(req: IncomingMessage, res: ServerResponse, user: User) {
   res.end();
 }
 
-/** Home: loose ends to pick up, what finished since you last looked, and news. */
+/** Home: what's waiting on you, a short brief Duou writes from your open topics, reminders and news, and what finished. */
 async function home(user: User) {
-  const [open, done, feed, online] = await Promise.all([
-    sql()`select chat_id, title, loose_end, updated_at from threads
+  const [[me], open, reminders, done, feed] = await Promise.all([
+    sql()<{ tz_offset_min: number | null }[]>`select tz_offset_min from users where id = ${user.id}`,
+    sql()<{ chat_id: string; title: string; summary: string; loose_end: string }[]>`
+      select chat_id, title, summary, loose_end from threads
       where user_id = ${user.id} and loose_end is not null and updated_at > now() - interval '14 days'
-      order by updated_at desc limit 3`,
-    sql()<{ chat_id: string; prompt: string; answer: { done?: string; headline?: string }; created_at: string }[]>`
-      select t.chat_id, t.prompt, t.answer, t.created_at from turns t join users u on u.id = t.user_id
+      order by updated_at desc limit 4`,
+    sql()<{ at: Date; title: string }[]>`select at, title from reminders
+      where user_id = ${user.id} and not sent and at < now() + interval '2 days' order by at limit 4`,
+    sql()<{ chat_id: string; prompt: string; answer: { done?: string; headline?: string } }[]>`
+      select t.chat_id, t.prompt, t.answer from turns t join users u on u.id = t.user_id
       where t.user_id = ${user.id} and t.answer is not null
         and t.created_at > coalesce(u.last_seen, now() - interval '1 day')
       order by t.created_at desc limit 10`,
     news(user.id),
-    user.owner ? pcOnline(client, cfg) : false,
   ]);
-  await sql()`update users set last_seen = now() where id = ${user.id}`;
-  return {
+  const offset = me?.tz_offset_min ?? 0;
+  const local = (d: Date) => new Date(d.getTime() + offset * 60_000).toISOString().slice(0, 16).replace("T", " ");
+  const finished = done.map((t) => ({ chat_id: t.chat_id, done: t.answer.done ?? t.prompt, headline: t.answer.headline ?? "" }));
+  const matches = feed.matches.slice(0, 4);
+  const sentences = await brief(client, user.id, {
+    local_now: local(new Date()),
     open: [...open],
-    done: done.map((t) => ({ chat_id: t.chat_id, done: t.answer.done ?? t.prompt, headline: t.answer.headline ?? "", at: t.created_at })),
-    news: feed.matches.slice(0, 4),
-    pc_online: online,
-  };
+    reminders: reminders.map((r) => ({ at: local(r.at), title: r.title })),
+    done: finished,
+    news: matches.map((m) => ({ title: m.title, source: m.source, topic: m.topic, link: m.link })),
+  });
+  await sql()`update users set last_seen = now() where id = ${user.id}`;
+  return { approvals: waiting(user.id), brief: sentences, done: finished, news: matches };
 }
 
 async function exportAll(user: User) {
@@ -126,6 +132,13 @@ const route = async (req: IncomingMessage, res: ServerResponse) => {
   const { method } = req;
   const url = new URL(req.url ?? "/", "http://x");
   if (method === "GET" && url.pathname === "/health") return json(res, 200, { ok: true });
+  // Claude Code calling Duou's tools mid-turn; the random token in the path is the turn's own key.
+  const mcpPath = url.pathname.match(/^\/mcp\/([0-9a-f]{48})$/);
+  if (mcpPath) {
+    if (method !== "POST") return json(res, 405, { error: "POST only" });
+    const r = await mcp(mcpPath[1]!, await readJson(req));
+    return r.body === undefined ? void res.writeHead(r.status).end() : json(res, r.status, r.body);
+  }
 
   if (method === "POST" && url.pathname === "/auth/signup") {
     const b = await readJson(req);
@@ -161,13 +174,17 @@ const route = async (req: IncomingMessage, res: ServerResponse) => {
   }
 
   if (method === "GET" && url.pathname === "/me") {
-    const online = user.owner && (await pcOnline(client, cfg));
-    return json(res, 200, { email: user.email, owner: user.owner, settings: await settings(user.id), pc_online: online });
+    return json(res, 200, { email: user.email, owner: user.owner, settings: await settings(user.id), gpt: OPENAI_MODEL !== "" });
   }
   if (method === "PUT" && url.pathname === "/settings") {
     const merged = mergeSettings(await settings(user.id), await readJson(req));
     await sql()`update users set settings = ${sql().json(merged as never)} where id = ${user.id}`;
     return json(res, 200, merged);
+  }
+  if (method === "GET" && url.pathname === "/usage") {
+    if (!user.owner) return json(res, 403, { error: "Only the owner's Claude login is on this server" });
+    const u = await subscriptionUsage();
+    return json(res, 200, { session: u.session, week: u.week });
   }
   if (method === "GET" && url.pathname === "/home") return json(res, 200, await home(user));
   if (method === "GET" && url.pathname === "/news") return json(res, 200, await news(user.id));
@@ -208,6 +225,13 @@ const route = async (req: IncomingMessage, res: ServerResponse) => {
     if (!chatId || !id) return json(res, 400, { error: "chat_id and id are required" });
     if (!(await ownsChat(user.id, chatId))) return json(res, 404, { error: "Nothing waiting on that" });
     return decide(chatId, id, b.allow === true) ? json(res, 200, { ok: true }) : json(res, 404, { error: "Nothing waiting on that" });
+  }
+  if (method === "POST" && url.pathname === "/phone") {
+    const b = await readJson(req);
+    const chatId = str(b.chat_id), id = str(b.id);
+    if (!chatId || !id) return json(res, 400, { error: "chat_id and id are required" });
+    if (!(await ownsChat(user.id, chatId))) return json(res, 404, { error: "Nothing waiting on that" });
+    return phoneDone(chatId, id, b.ok === true, str(b.text) ?? "") ? json(res, 200, { ok: true }) : json(res, 404, { error: "Nothing waiting on that" });
   }
   if (method === "POST" && url.pathname === "/device") {
     const token = str((await readJson(req)).token);
