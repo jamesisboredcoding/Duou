@@ -10,6 +10,8 @@ import '../state.dart';
 import '../theme.dart';
 import 'header.dart';
 import 'memory.dart';
+import 'email.dart';
+import 'secrets.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -121,6 +123,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     ('routing', 'Picking the model', 'Reads the first message of each new chat'),
                                     ('brief', 'Home brief', 'Reads open topics, reminders and news'),
                                     ('news', 'News filter', 'Reads headlines and the topics people follow'),
+                                    ('sensitive', 'Email and private content', 'Reads your email in chats and sorts new mail; Claude keeps it from GPT'),
                                   ])
                                     Padding(
                                       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
@@ -172,14 +175,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                         visualDensity: VisualDensity.compact,
                                         tooltip: 'Lower',
                                         icon: const Icon(Icons.remove_rounded, size: 18, color: C.navy),
-                                        onPressed: () => _save(() => app.set({'spending_limit': (app.spendingLimit - 10).clamp(0, 1000)})),
+                                        onPressed: () => _save(() => app.set({'spending_limit': (app.spendingLimit - 5).clamp(0, 1000)})),
                                       ),
                                       Text('€${app.spendingLimit}', style: body(15, weight: FontWeight.w700)),
                                       IconButton(
                                         visualDensity: VisualDensity.compact,
                                         tooltip: 'Raise',
                                         icon: const Icon(Icons.add_rounded, size: 18, color: C.navy),
-                                        onPressed: () => _save(() => app.set({'spending_limit': (app.spendingLimit + 10).clamp(0, 1000)})),
+                                        onPressed: () => _save(() => app.set({'spending_limit': (app.spendingLimit + 5).clamp(0, 1000)})),
                                       ),
                                     ],
                                   ),
@@ -261,6 +264,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               ),
                             ],
                           ),
+                          const EmailSection(),
+                          const SecretsSections(),
                           const SectionTitle('Privacy and data'),
                           SectionCard(
                             children: [

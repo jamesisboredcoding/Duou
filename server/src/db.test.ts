@@ -58,6 +58,7 @@ test("the brief says nothing when there's nothing", () => {
 
 test("job picks keep only known jobs and models", () => {
   const s = mergeSettings(DEFAULT_SETTINGS, { jobs: { news: "openai", brief: "gpt-9", hack: "openai" } });
-  assert.deepEqual(s.jobs, { routing: "claude", brief: "claude", news: "openai" });
+  assert.deepEqual(s.jobs, { routing: "claude", brief: "claude", news: "openai", sensitive: "claude" });
+  assert.deepEqual(mergeSettings(DEFAULT_SETTINGS, { mail_block: ["@News.Example.com", " x@y.z ", 5, "x@y.z"] }).mail_block, ["news.example.com", "x@y.z"]);
   assert.equal(DEFAULT_SETTINGS.jobs.news, "claude"); // the defaults aren't changed in place
 });

@@ -22,7 +22,11 @@ You run it yourself: one `docker compose up` on your own machine, and an Android
 - **Asks before it acts.** Anything hard to undo or that reaches other people (sending, paying, booking,
   posting, deleting) follows your rules in Settings. When the rule is "ask first", you approve on your phone, in
   the chat, on Home or from a notification. No answer in 5 minutes counts as no.
-- **Your phone, too.** On Android it can open apps and set, turn off and show alarms and timers.
+- **Your phone, too.** On Android it can open apps, set, turn off and show alarms and timers, and text your contacts
+  ("tell Mom I'll do the dishes"), with your OK first.
+- **Your email.** Connect several accounts (Gmail, iCloud, Yahoo or any IMAP server) with app passwords. Duou
+  checks for new mail every 5 minutes, skips newsletters and senders you muted unless the subject sounds critical,
+  and tells you only about what needs you. In chat it searches, reads, drafts and, with your OK, sends.
 - **A Home screen that thinks.** Instead of a list of chats, a few sentences about what actually needs you: replies
   you owe, deadlines, upcoming reminders, news you asked for. Each one comes with a button for the next step.
 - **Memory, in three kinds.** Facts about you it keeps for good, recent topics so it can pick up where you left
@@ -95,6 +99,7 @@ Everything lives in `server/.env`:
 | `ANTHROPIC_API_KEY` | yes | Claude for chats and background jobs |
 | `POSTGRES_PASSWORD` | yes | The database password (also inside `DATABASE_URL`) |
 | `DUOU_OWNER_EMAIL` | yes | Your account: the only one that can use My Claude and Settings → Advanced |
+| `DUOU_SECRET_KEY` | yes | Encrypts saved cards and passwords. Make one with `openssl rand -base64 32`; lose it and they can't be read |
 | `DUOU_ALLOWED_EMAILS` | no | Others who may sign up, comma-separated. Empty means just you |
 | `OPENAI_API_KEY`, `OPENAI_MODEL` | no | Turns on GPT |
 | `OPENAI_SMALL_MODEL` | no | A cheaper GPT model for the background jobs |
@@ -111,6 +116,9 @@ Everything lives in `server/.env`:
   of memory and 512 processes.
 - **Accounts:** sign-up is limited to an email allowlist. Passwords are hashed with scrypt, sign-ins are random
   tokens stored only as hashes, and five wrong passwords lock an email for 15 minutes.
+- **Cards and passwords** are saved in Settings → Billing and Passwords, encrypted in the database (AES-256-GCM).
+  No model ever sees them: it writes placeholders like `&passwords.tamo.password&`, and the server fills them in
+  only inside the tool that uses them, then scrubs them out of what comes back and out of the steps shown in chat.
 - **Your data is yours:** export everything or delete your account (and all its data) in Settings.
 - **One thing to know:** the server container gets the host's Docker socket so it can run commands in the sandbox,
   which makes it as powerful as root on that machine. The sandbox itself gets no such access.
@@ -143,7 +151,6 @@ cd app && flutter analyze && flutter test
 ## Roadmap
 
 - A PC app that signs in to the same account and works with files on your computer
-- Somewhere safe to keep secrets like card details, so Duou can pay and book with your OK
 - Photos and files in My Claude chats
 - Phone actions on iOS
 

@@ -179,6 +179,15 @@ class DuouApi {
   Future<Map<String, dynamic>> saveSettings(Map<String, dynamic> patch) => _call('PUT', '/settings', patch);
   Future<void> forget(String fact) => _call('DELETE', '/facts', {'text': fact});
   Future<void> remember(String fact) => _call('POST', '/facts', {'text': fact});
+  Future<List<Map<String, dynamic>>> secrets() async =>
+      [for (final s in (await _call('GET', '/secrets'))['secrets'] as List) s as Map<String, dynamic>];
+  Future<void> saveSecret(String kind, String label, Map<String, String> fields, {bool merge = false}) =>
+      _call('PUT', '/secrets', {'kind': kind, 'label': label, 'fields': fields, 'merge': merge});
+  Future<void> deleteSecret(String kind, String label) => _call('DELETE', '/secrets', {'kind': kind, 'label': label});
+  Future<List<Map<String, dynamic>>> mailAccounts() async =>
+      [for (final a in (await _call('GET', '/mail'))['accounts'] as List) a as Map<String, dynamic>];
+  Future<void> addMail(Map<String, Object> account) => _call('POST', '/mail', account);
+  Future<void> deleteMail(String label) => _call('DELETE', '/mail', {'label': label});
   Future<void> keepThread(String chatId) => _call('PATCH', '/threads', {'chat_id': chatId, 'kept': true});
   Future<String> export() async => const JsonEncoder.withIndent('  ').convert(await _call('GET', '/export'));
   Future<void> deleteAccount() async {

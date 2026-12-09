@@ -50,9 +50,17 @@ card in the chat, on Home, or a notification); no answer in 5 minutes means no.
   never use it: a personal subscription is for its owner.
 - **GPT**: set `OPENAI_API_KEY` and `OPENAI_MODEL`.
 
+Email accounts live in `mail_accounts` (app passwords sealed like secrets). The watcher (`src/mail.ts`) checks every
+account every 5 minutes: bulk mail (`List-Unsubscribe`, `List-Id`, `Precedence: bulk`) and muted senders are dropped
+without a model unless the subject sounds critical; the rest is triaged by the "Email and private content" job in
+Settings → Advanced, and important mail is notified and goes into the Home brief. GPT chats only get the email tool
+when that job is set to GPT.
+
 No model, Claude or GPT, sees the phone's coordinates: it writes `&location&`, `&location.lat&` or `&location.lon&` in
 tool calls, the server fills them in, and scrubs them back out of tool results (`src/vault.ts`; nested secrets like
-`&billing.card.number&` work the same way once there is a place to keep them).
+`&billing.visa.number&` and `&passwords.tamo.password&` work the same way: they come from Settings → Billing and
+Passwords, sealed in the `secrets` table with `DUOU_SECRET_KEY` (`src/secrets.ts`). Answers only get the location
+filled in, so a secret never lands in a saved answer; the data export lists secret names, never values).
 
 A chat stays on the model family it started with. The small background jobs (picking Sonnet or Opus, the Home brief,
 the news filter) run on Haiku unless the owner moves them to GPT in Settings → Advanced (`OPENAI_SMALL_MODEL`, or

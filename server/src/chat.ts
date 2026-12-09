@@ -2,13 +2,15 @@ import Anthropic from "@anthropic-ai/sdk";
 import { randomUUID } from "node:crypto";
 import { COMPLEX_MODEL, DEFAULT_MODEL, PRICES, SYSTEM_PROMPT, TOOLS, type Brain, type Call } from "./agent.ts";
 import { cliTurn } from "./cli.ts";
-import { memory, recordSpend, settings, sql, type Memory, type Settings, type User } from "./db.ts";
+import { memory, ownerJobs, recordSpend, settings, sql, type Memory, type Settings, type User } from "./db.ts";
 import { follow, unfollow } from "./news.ts";
 import { closeOpenAI, OPENAI_MODEL, openaiBrain, openaiMessage } from "./openai.ts";
 import { notify } from "./push.ts";
 import { bash } from "./sandbox.ts";
 import { smallJson } from "./small.ts";
-import { fill, locationVault, scrub } from "./vault.ts";
+import { draftMail, listAccounts, previewSend, readMail, searchMail, sendMail } from "./mail.ts";
+import { secretsVault } from "./secrets.ts";
+import { fill, locationVault, mergeVaults, scrub } from "./vault.ts";
 
 export type Send = (event: Record<string, unknown>) => void;
 type Msg = Anthropic.Beta.BetaMessageParam;
@@ -198,9 +200,15 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
   let cliCents = 0;
   // Only the owner's chats run on the owner's subscription. Claude Code here takes text only, so files go through the API.
   const viaCli = !gpt && prefs.brain === "claude_subscription" && user.owner && !files.length;
-  // No model sees the phone's position: it writes &location& and the tools fill it in.
-  const vault = locationVault(req.context?.location);
-  const context = `<context>\n${contextText(req.context, mem, prefs)}\n</context>`;
+  // No model sees the phone's position or the user's secrets: it writes &location& or &passwords.x.password&
+  // and the tools fill them in. Answers only get the location: a secret never lands in a saved answer.
+  const shown = locationVault(req.context?.location);
+  const vault = mergeVaults(shown, await secretsVault(user.id).catch(() => locationVault())); // no DUOU_SECRET_KEY: no secrets
+  const secrets = [...vault.values.keys()].filter((k) => !k.startsWith("location"));
+  const mail = (await listAccounts(user.id)).map((a) => `${a.label} (${a.address})`);
+  // Settings → Advanced decides whether GPT may read email; if not, a GPT chat gets no email tool results.
+  const mailBlocked = gpt && (await ownerJobs()).sensitive !== "openai";
+  const context = `<context>\n${contextText(req.context, { ...mem, secrets, mail }, prefs)}\n</context>`;
   const steps: string[] = [];
   const out = { answer: null as Record<string, unknown> | null, text: "" };
   let failed = false;
@@ -211,9 +219,12 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
   };
   const exec = async (call: Call) => {
     // Know-how is kept, so it stays in placeholders: a filled-in value would outlive the turn it was hidden in.
-    const filled = call.name === "save_know_how" ? call : { ...call, input: fill(call.input, vault) };
+    if (call.name === "email" && mailBlocked)
+      return { id: call.id, text: "Email is kept from GPT in Settings → Advanced. Tell the user to ask in a chat that runs on Claude.", error: true };
+    const filled = call.name === "save_know_how" ? call : { ...call, input: fill(call.input, call.name === "show_answer" ? shown : vault) };
     if (call.name === "show_answer") out.answer = filled.input as Record<string, unknown>;
-    const r = await runTool(client, user, chat.id, filled, send, signal, step);
+    // Steps show the command run, so they get scrubbed too: a filled-in password mustn't show in the chat.
+    const r = await runTool(client, user, chat.id, filled, send, signal, (l, c) => step(scrub(l, vault), c && scrub(c, vault)));
     return { id: call.id, text: scrub(r.text, vault), error: r.error };
   };
 
@@ -302,9 +313,45 @@ async function runTool(
         const r = await bash(user.id, command, typeof input.timeout === "number" ? input.timeout : 120);
         return { text: `exit ${r.code}\n${r.output || "(no output)"}`, error: false };
       }
+      case "email": {
+        switch (input.action) {
+          case "search":
+            step(`Looking through your email${input.query ? ` for ${clip(str(input.query), 30)}` : ""}`);
+            return { text: await searchMail(user.id, input), error: false };
+          case "read":
+            step("Reading an email");
+            return { text: await readMail(user.id, input), error: false };
+          case "draft":
+            step(`Drafting an email to ${clip(str(input.to), 40)}`);
+            return { text: await draftMail(user.id, input), error: false };
+          case "send": {
+            // Enforced here, not left to the model: the user's rule for sending decides.
+            const rule = (await settings(user.id)).permissions["Send emails and messages"] ?? "ask_first";
+            if (rule === "never") return { text: "The user's rules say never to send emails. Save a draft instead.", error: true };
+            const p = await previewSend(user.id, input);
+            if (rule !== "just_do_it" && !(await askPhone(user.id, chatId, call.id, `Send this email from ${p.account.address}?`, p.text, send, signal))) {
+              step("You said no, so I didn't send it");
+              return { text: "The user said no. It was not sent.", error: true };
+            }
+            step(`Sent an email to ${clip(p.mail.to, 40)}`);
+            return { text: await sendMail(p.account, p.mail), error: false };
+          }
+        }
+        return { text: "action must be search, read, draft or send", error: true };
+      }
       case "phone": {
         if (signal.aborted) return { text: "Duou isn't open on the phone, so it can't act there. Tell the user to do it, or to ask again with Duou open.", error: true };
-        step(`On your phone: ${str(input.action).replace("_", " ")}${input.app ? ` ${clip(str(input.app), 30)}` : ""}`);
+        if (input.action === "send_sms") {
+          // Same rule as email, enforced here before the phone is asked.
+          const rule = (await settings(user.id)).permissions["Send emails and messages"] ?? "ask_first";
+          if (rule === "never") return { text: "The user's rules say never to send messages.", error: true };
+          if (rule !== "just_do_it" && !(await askPhone(user.id, chatId, call.id, `Text ${clip(str(input.to), 40)}?`, str(input.text), send, signal))) {
+            step("You said no, so I didn't send it");
+            return { text: "The user said no. It was not sent.", error: true };
+          }
+        }
+        if (input.action === "send_sms") step(`Texting ${clip(str(input.to), 40)}`);
+        else step(`On your phone: ${str(input.action).replace("_", " ")}${input.app ? ` ${clip(str(input.app), 30)}` : ""}`);
         const key = `${chatId}:${call.id}`;
         const r = await new Promise<{ ok: boolean; text: string }>((resolve) => {
           const timer = setTimeout(() => finish({ ok: false, text: "The phone didn't answer in time." }), PHONE_TIMEOUT_MS);
@@ -412,7 +459,7 @@ function askPhone(userId: string, chatId: string, id: string, title: string, com
     };
     // Nobody answering within the window means no.
     const timer = setTimeout(() => finish(false), APPROVAL_TIMEOUT_MS);
-    const detail = clip(command, 400);
+    const detail = clip(command, 1200); // long enough to read an email before it goes
     pending.set(key, { resolve: finish, userId, chatId, id, title, detail });
     send({ type: "approval", id, title, detail });
     // App closed or phone asleep: ask through a notification instead.
@@ -457,7 +504,7 @@ function weekday(iso?: string) {
   return day.toLocaleDateString("en-GB", { weekday: "long", timeZone: "UTC" });
 }
 
-const PERMISSION_TEXT = { just_do_it: "do it without asking", ask_first: "ask first (confirm on the call, or ask in your answer)", never: "never do it" };
+const PERMISSION_TEXT = { just_do_it: "do it without asking", ask_first: "ask first (the tool or bash confirm asks the user; don't also ask in your answer)", never: "never do it" };
 
 /** The per-turn context block: the time and place, the user's rules, and what Duou remembers. */
 export function contextText(ctx: PhoneContext = {}, mem: Memory = { facts: [], threads: [] }, prefs?: Settings) {
@@ -479,6 +526,13 @@ export function contextText(ctx: PhoneContext = {}, mem: Memory = { facts: [], t
     );
   }
   if (mem.facts.length) lines.push("", "Things you remember for good:", ...mem.facts.map((f) => `- ${f}`));
+  if (mem.secrets?.length)
+    lines.push(
+      "",
+      "The user's saved secrets, kept from you. Write the placeholder in a tool call and the real value is filled in; tool results show the placeholder again. Use billing ones only for a purchase the user asked for and their rules allow. Never put them in know-how as values (placeholders are fine), and never ask the user to type a secret in chat that is saved here:",
+      ...mem.secrets.map((k) => `- &${k}&`),
+    );
+  if (mem.mail?.length) lines.push("", "Email accounts (use the email tool with the label):", ...mem.mail.map((m) => `- ${m}`));
   if (mem.know_how?.length) lines.push("", "Your know-how (read one with recall_know_how before redoing that kind of task):", ...mem.know_how.map((t) => `- ${t}`));
   if (mem.threads.length) {
     lines.push(

@@ -69,6 +69,7 @@ class AppState extends ChangeNotifier {
 
   bool get learn => settings['learn'] != false;
   bool get sounds => settings['sounds'] != false;
+  List<String> get mailBlock => [for (final s in settings['mail_block'] as List? ?? const []) '$s'];
   bool get paused => settings['paused'] == true;
   int get spendingLimit => (settings['spending_limit'] as num?)?.toInt() ?? 50;
   Map<String, Permission> get permissions => {
