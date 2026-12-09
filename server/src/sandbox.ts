@@ -21,7 +21,8 @@ function docker(args: string[], timeoutMs: number) {
 async function ensureUser(name: string) {
   if (made.has(name)) return;
   const r = await docker(
-    ["exec", CONTAINER, "sh", "-c", 'id -u "$1" >/dev/null 2>&1 || { useradd -m -s /bin/bash "$1" && chmod 700 "/home/$1"; }', "sh", name],
+    // The home outlives the container (a rebuild, a restored backup) but its old uid doesn't: hand it back.
+    ["exec", CONTAINER, "sh", "-c", 'id -u "$1" >/dev/null 2>&1 || { useradd -m -s /bin/bash "$1" 2>/dev/null; chown -R "$1:$1" "/home/$1" && chmod 700 "/home/$1"; }', "sh", name],
     30_000,
   );
   if (r.code !== 0) throw new Error(`The sandbox isn't running (docker compose up -d in server/): ${r.out.trim().slice(0, 200)}`);

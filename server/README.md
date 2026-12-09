@@ -97,6 +97,12 @@ after you left the chat.
 `DUOU_API=https://your-tunnel-url ./dev.sh apk`. The account sign-in is what guards it: keep the allowlist short.
 Postgres itself stays on localhost and is never exposed.
 
+## Moving to another machine
+
+`./export.sh` packs the database, every account's sandbox home, `.env` and the Firebase key into a
+`duou-backup-<date>` folder. Copy it over privately (it holds your keys), clone the repo there, then
+`./import.sh path/to/duou-backup-<date>` in `server/`. Sign My Claude in again afterwards.
+
 ## Knobs
 
 - `src/agent.ts`: system prompt, models, tools, the answer format, prices for the spending cap.
