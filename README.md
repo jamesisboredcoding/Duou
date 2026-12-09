@@ -1,18 +1,14 @@
 <p align="center">
-  <img src="docs/splash.png" width="200" alt="Duou">
+  <img src="docs/header.png" alt="Duou: notices things, so you don't have to.">
 </p>
 
-<h1 align="center">Duou</h1>
-
-<p align="center"><b>A personal assistant that gets real things done, and notices things so you don't have to.</b></p>
+<p align="center"><b>A personal assistant that gets real things done.</b></p>
 
 <p align="center">
   <img src="docs/bus.png" width="220" alt="When to leave for the bus">
   <img src="docs/grades.png" width="220" alt="New grades">
   <img src="docs/reminder.png" width="220" alt="A reminder">
 </p>
-
-<p align="center"><sub>Screens from the design file (<code>duou.jdb</code>).</sub></p>
 
 ---
 
@@ -135,7 +131,6 @@ server/     Node.js + TypeScript, no framework
   sandbox/    the sandbox image
   schema.sql  tables, created on start
 docs/       images for this README
-duou.jdb    the design file
 ```
 
 More about running and tuning the server: [server/README.md](server/README.md).
