@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { brief } from "./brief.ts";
-import { decide, Forbidden, phoneDone, runTurn, waiting, type TurnRequest } from "./chat.ts";
+import { decide, Forbidden, phoneDone, runTurn, stopTurn, waiting, type TurnRequest } from "./chat.ts";
 import { checkPassword, checkSignup, failed, hashPassword, hashToken, lockedOut, newToken } from "./auth.ts";
 import { authorize, mergeSettings, migrate, ownerJobs, ownsChat, settings, sql, type User } from "./db.ts";
 import { addAccount, deleteAccount, listAccounts, startMailWatch } from "./mail.ts";
@@ -275,6 +275,11 @@ const route = async (req: IncomingMessage, res: ServerResponse) => {
     return json(res, 200, { turns });
   }
 
+  if (method === "POST" && url.pathname === "/chat/stop") {
+    const chatId = str((await readJson(req)).chat_id);
+    if (!chatId || !(await ownsChat(user.id, chatId))) return json(res, 404, { error: "No such chat" });
+    return json(res, 200, { stopped: await stopTurn(user.id, chatId) });
+  }
   if (method === "POST" && url.pathname === "/approve") {
     const b = await readJson(req);
     const chatId = str(b.chat_id), id = str(b.id);

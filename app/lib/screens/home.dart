@@ -191,17 +191,33 @@ class _HomeScreenState extends State<HomeScreen> {
               onVerticalDragEnd: (d) => (d.primaryVelocity ?? 0) < -150 ? openChat(context).then((_) => _load()) : null,
               child: Stack(
                 children: [
-                  const Positioned.fill(
-                    child: Hero(tag: 'dome', child: Mascot()),
-                  ),
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: domeH * 0.2 + pad.bottom * 0.6,
-                    child: Text(
-                      'Ask me to handle something',
-                      textAlign: TextAlign.center,
-                      style: body(15, weight: FontWeight.w500, color: C.placeholder),
+                  // A chat swiped away mid-task: Duou keeps thinking here, and says where it's at.
+                  ValueListenableBuilder(
+                    valueListenable: parked,
+                    builder: (_, session, _) => ListenableBuilder(
+                      listenable: session ?? parked,
+                      builder: (_, _) => Stack(
+                        children: [
+                          Positioned.fill(
+                            child: Hero(
+                              tag: 'dome',
+                              child: Mascot(mood: session?.busy ?? false ? Mood.thinking : Mood.neutral),
+                            ),
+                          ),
+                          Positioned(
+                            left: 24,
+                            right: 24,
+                            bottom: domeH * 0.2 + pad.bottom * 0.6,
+                            child: Text(
+                              session?.status ?? 'Ask me to handle something',
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: body(15, weight: FontWeight.w500, color: session == null ? C.placeholder : C.cobalt),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],

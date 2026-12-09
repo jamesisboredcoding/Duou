@@ -212,7 +212,7 @@ class _WorkTrailState extends State<WorkTrail> with SingleTickerProviderStateMix
           child: AnimatedSwitcher(
             duration: const Duration(milliseconds: 220),
             child: Text(
-              widget.live ? '${widget.label}, 0:${secs.toString().padLeft(2, '0')}' : widget.label,
+              widget.live ? '${widget.label}, ${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}' : widget.label,
               key: ValueKey(widget.label + widget.live.toString()),
               style: body(13, weight: FontWeight.w600, color: widget.live ? Colors.white : C.muted),
             ),

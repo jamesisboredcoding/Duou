@@ -35,6 +35,25 @@ export function clipOutput(s: string, max = MAX_OUTPUT) {
   return `${s.slice(0, half)}\n\n[... ${s.length - max} characters cut ...]\n\n${s.slice(-half)}`;
 }
 
+const IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
+
+/** An image from this account's home directory, as base64, read as that user so it can't reach anyone else's. */
+export async function readImage(userId: string, path: string) {
+  const media_type = IMAGE_TYPES[path.split(".").pop()?.toLowerCase() ?? ""];
+  if (!media_type) throw new Error("look takes png, jpg, webp or gif files");
+  const name = linuxUser(userId);
+  await ensureUser(name);
+  const r = await docker(
+    ["exec", "-u", name, "-w", `/home/${name}`, CONTAINER, "sh", "-c", '[ "$(stat -c %s "$1")" -le 4000000 ] || { echo "over 4 MB" >&2; exit 1; }; base64 -w0 "$1"', "sh", path],
+    30_000,
+  );
+  if (r.code !== 0) throw new Error(`Couldn't read ${path}: ${r.out.trim().slice(0, 200)}`);
+  return { media_type, data: r.out.trim() };
+}
+
+/** Kills everything this account has running in the sandbox, like a browser script stuck on a page. */
+export const stopCommands = (userId: string) => docker(["exec", CONTAINER, "pkill", "-KILL", "-u", linuxUser(userId)], 10_000);
+
 /** Runs a command as this account's user, in its home directory, which persists between chats. */
 export async function bash(userId: string, command: string, timeoutSec = 120) {
   const name = linuxUser(userId);

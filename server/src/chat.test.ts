@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { attachmentBlocks, closeDangling, contextText, costCents, decide, phoneDone, stepLabel } from "./chat.ts";
+import { attachmentBlocks, closeDangling, contextText, costCents, decide, payDecision, phoneDone, stepLabel, withCards } from "./chat.ts";
+import { fill, makeVault } from "./vault.ts";
 import { DEFAULT_SETTINGS } from "./db.ts";
 
 test("step labels read like the trail", () => {
@@ -19,7 +20,7 @@ test("context carries rules, facts and threads", () => {
   assert.match(t, /- Tom is vegan/);
   assert.match(t, /Dinner on Friday \(2026-12-07\): Booked Lupa\. Loose end: Waiting on Tom/);
   assert.match(t, /Post publicly: never do it/);
-  assert.match(t, /never above €50/);
+  assert.match(t, /asks the user above €50/);
 });
 
 test("attachments become image and document blocks, others are refused", () => {
@@ -82,4 +83,18 @@ test("a cut-off turn still leaves a conversation the API accepts", () => {
 test("cost counts cache reads cheap and searches at a cent", () => {
   const u = { input_tokens: 1_000_000, output_tokens: 0, cache_read_input_tokens: 1_000_000, cache_creation_input_tokens: 0, server_tool_use: { web_search_requests: 3 } };
   assert.equal(costCents("claude-sonnet-5-5", u as never), 200 + 10 + 3);
+});
+
+test("paying asks above the limit and outside euros, even when allowed", () => {
+  assert.equal(payDecision(20, "EUR", "just_do_it", 50), "go");
+  assert.equal(payDecision(50.01, "EUR", "just_do_it", 50), "ask");
+  assert.equal(payDecision(5, "USD", "just_do_it", 50), "ask");
+  assert.equal(payDecision(5, "EUR", "ask_first", 50), "ask");
+  assert.equal(payDecision(5, "EUR", "never", 50), "never");
+});
+
+test("saved cards fill in only after pay approves them", () => {
+  const v = makeVault({ billing: { visa: { number: "4111" }, visa2: { number: "5555" } }, passwords: { tamo: { password: "pw" } } });
+  assert.equal(fill("&billing.visa.number& &passwords.tamo.password&", withCards(v, new Set())), "&billing.visa.number& pw");
+  assert.equal(fill("&billing.visa.number& &billing.visa2.number&", withCards(v, new Set(["visa"]))), "4111 &billing.visa2.number&");
 });

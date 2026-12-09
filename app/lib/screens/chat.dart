@@ -19,7 +19,8 @@ Future<void> openChat(BuildContext context, {String? prompt}) => Navigator.of(co
   PageRouteBuilder(
     transitionDuration: const Duration(milliseconds: 550),
     reverseTransitionDuration: const Duration(milliseconds: 450),
-    pageBuilder: (_, _, _) => ChatScreen(prompt: prompt),
+    // Swiping up without a prompt brings back a chat that was swiped away mid-task, as it was.
+    pageBuilder: (_, _, _) => ChatScreen(prompt: prompt, session: prompt == null ? parked.value : null),
     transitionsBuilder: (_, a, _, child) => FadeTransition(
       opacity: CurvedAnimation(parent: a, curve: const Interval(0.3, 1)),
       child: child,
@@ -57,35 +58,127 @@ class _Turn {
   }
 }
 
+/// A chat swiped away while Duou was still on it: it keeps running, and Home brings it back.
+final parked = ValueNotifier<ChatSession?>(null);
+
+/// One chat's turns and its running request. Lives apart from the screen, so swiping the chat
+/// away doesn't stop it.
+class ChatSession extends ChangeNotifier {
+  ChatSession(this.chatId);
+
+  final turns = <_Turn>[];
+  String? chatId;
+  String? where = 'cloud'; // the PC app will add 'pc' when it's connected
+  bool busy = false;
+
+  /// On screen: beeps only play then.
+  bool visible = false;
+
+  /// What Home says about it while parked.
+  String get status {
+    final t = turns.lastOrNull;
+    if (t == null) return '';
+    if (t.approvals.isNotEmpty && t.working) return 'Needs your OK. Swipe up';
+    if (t.working) return '${t.steps.isEmpty ? 'Thinking it over' : t.steps.last.title}. Swipe up to watch';
+    return t.answer != null ? 'Done. Swipe up to see it' : 'It stopped. Swipe up to see why';
+  }
+
+  void _changed() => notifyListeners();
+
+  Future<void> send(String prompt, List<Picked> attachments) async {
+    final t = _Turn(prompt, attachments);
+    busy = true;
+    turns.add(t);
+    _changed();
+    try {
+      await for (final e in ai.chat(prompt, chatId: chatId, attachments: t.attachments)) {
+        switch (e) {
+          case ChatStarted(chatId: final id, where: final w):
+            chatId = id ?? chatId;
+            where = w;
+          case StepEvent(:final label, :final code):
+            t.steps.add(StepData(t.elapsed, label, kind: StepKind.done));
+            if (code != null) t.codes.add('\$ $code');
+          case ApprovalEvent():
+            t.approvals.add(e);
+          case PhoneEvent(:final id, :final args):
+            final r = await onPhone(args);
+            if (chatId != null) ai.phoneResult(chatId!, id, r.ok, r.text).ignore(); // the server times out on its own
+          case ErrorEvent(:final message):
+            t.error = message;
+          case AnswerEvent(:final answer):
+            t.answer = answer;
+            await _reveal(t, answer);
+        }
+        _changed();
+      }
+    } on Exception {
+      t.error ??= 'Lost the connection to the server.';
+    }
+    if (t.working) t.error = 'No answer came back. Try again.';
+    busy = false;
+    _changed();
+  }
+
+  Future<void> _reveal(_Turn t, Answer a) async {
+    final words = a.headline.split(' ');
+    for (var i = 1; i <= words.length; i++) {
+      // About token pace: longer words take a little longer, like they would streaming in.
+      await Future<void>.delayed(Duration(milliseconds: 20 + 6 * words[i - 1].length.clamp(1, 12)));
+      if (app.sounds && visible) babble(); // one beep per word, rate-capped in babble()
+      t.words = i;
+      _changed();
+    }
+    for (final b in a.blocks) {
+      await Future<void>.delayed(const Duration(milliseconds: 240));
+      if (b is LearnedBlock && app.learn && !app.facts.contains(b.fact)) app.facts.insert(0, b.fact); // the server saved it
+      t.blocks++;
+      _changed();
+    }
+  }
+}
+
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({super.key, this.prompt, this.chatId});
+  const ChatScreen({super.key, this.prompt, this.chatId, this.session});
   final String? prompt;
 
   /// Reopens an earlier chat and carries on in the same session.
   final String? chatId;
+
+  /// A parked chat to show again as it was.
+  final ChatSession? session;
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
 class _ChatScreenState extends State<ChatScreen> {
-  final _turns = <_Turn>[];
   final _pending = <Picked>[];
   final _input = TextEditingController();
   final _focus = FocusNode();
   final _scroll = ScrollController();
-  String? _chatId;
-  String? _where;
-  bool _busy = false;
+  late final ChatSession _s;
+  bool _closing = false;
+
+  List<_Turn> get _turns => _s.turns;
+  bool get _busy => _s.busy;
+  String? get _chatId => _s.chatId;
 
   @override
   void initState() {
     super.initState();
     _input.addListener(() => setState(() {}));
     _focus.addListener(() => setState(() {}));
-    _where = 'cloud'; // the PC app will add 'pc' when it's connected
-    if (widget.chatId case final id?) {
-      _chatId = id;
+    // The parked chat, when that's the one being opened (from Home, a notification or the history).
+    final p = parked.value;
+    final resumed = widget.session ?? (p != null && widget.chatId != null && p.chatId == widget.chatId ? p : null);
+    if (identical(resumed, p)) parked.value = null;
+    _s = (resumed ?? ChatSession(widget.chatId))
+      ..visible = true
+      ..addListener(_changed);
+    if (resumed != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scroll.hasClients ? _scroll.jumpTo(_scroll.position.maxScrollExtent) : null);
+    } else if (widget.chatId case final id?) {
       ai.history(id).then((past) {
         if (!mounted) return;
         setState(() => _turns.insertAll(0, past.map(_Turn.past))); // before a prompt sent meanwhile
@@ -94,14 +187,21 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     if (widget.prompt != null) {
       Future.delayed(const Duration(milliseconds: 450), () => mounted ? _send(widget.prompt) : null);
-    } else {
+    } else if (resumed == null) {
       // After the dome finishes rising, so the keyboard doesn't fight the transition.
       Future.delayed(const Duration(milliseconds: 500), () => mounted ? _focus.requestFocus() : null);
     }
   }
 
+  void _changed() => mounted ? setState(() {}) : null;
+
   @override
   void dispose() {
+    _s
+      ..removeListener(_changed)
+      ..visible = false;
+    // Swiped away mid-task: it carries on, and Home can bring it back.
+    if (!_closing && _s.busy) parked.value = _s;
     _input.dispose();
     _focus.dispose();
     _scroll.dispose();
@@ -123,61 +223,33 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _send([String? text]) async {
     final prompt = (text ?? _input.text).trim();
     if (prompt.isEmpty || _busy) return;
-    final t = _Turn(prompt, List.of(_pending));
+    final attachments = List.of(_pending);
     _input.clear();
     _pending.clear();
-    setState(() {
-      _busy = true;
-      _turns.add(t);
-    });
+    final sending = _s.send(prompt, attachments);
     _scrollToLatest();
-
-    try {
-      await for (final e in ai.chat(prompt, chatId: _chatId, attachments: t.attachments)) {
-        if (!mounted) return;
-        switch (e) {
-          case ChatStarted(:final chatId, :final where):
-            _chatId = chatId ?? _chatId;
-            _where = where;
-          case StepEvent(:final label, :final code):
-            t.steps.add(StepData(t.elapsed, label, kind: StepKind.done));
-            if (code != null) t.codes.add('\$ $code');
-          case ApprovalEvent():
-            t.approvals.add(e);
-          case PhoneEvent(:final id, :final args):
-            final r = await onPhone(args);
-            if (_chatId != null) ai.phoneResult(_chatId!, id, r.ok, r.text).ignore(); // the server times out on its own
-          case ErrorEvent(:final message):
-            t.error = message;
-          case AnswerEvent(:final answer):
-            t.answer = answer;
-            await _reveal(t, answer);
-        }
-        if (mounted) setState(() {});
-      }
-    } on Exception {
-      t.error ??= 'Lost the connection to the server.';
-    }
-    if (!mounted) return;
-    if (t.working) t.error = 'No answer came back. Try again.';
-    setState(() => _busy = false);
+    await sending;
   }
 
-  Future<void> _reveal(_Turn t, Answer a) async {
-    final words = a.headline.split(' ');
-    for (var i = 1; i <= words.length; i++) {
-      // About token pace: longer words take a little longer, like they would streaming in.
-      await Future<void>.delayed(Duration(milliseconds: 20 + 6 * words[i - 1].length.clamp(1, 12)));
-      if (!mounted) return;
-      if (app.sounds) babble(); // one beep per word, rate-capped in babble()
-      setState(() => t.words = i);
+  /// The X: ends the chat for good, so while Duou is still working it asks first and then stops it.
+  Future<void> _close() async {
+    if (_busy) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Close this thread?'),
+          content: const Text('Duou will stop working on it. Swipe down instead to let it carry on in the background.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep it')),
+            TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Close and stop')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+      if (_chatId != null) ai.stopChat(_chatId!).ignore();
     }
-    for (final b in a.blocks) {
-      await Future<void>.delayed(const Duration(milliseconds: 240));
-      if (!mounted) return;
-      if (b is LearnedBlock && app.learn && !app.facts.contains(b.fact)) app.facts.insert(0, b.fact); // the server saved it
-      setState(() => t.blocks++);
-    }
+    _closing = true;
+    if (mounted) Navigator.pop(context);
   }
 
   Future<void> _attach() async {
@@ -224,18 +296,18 @@ class _ChatScreenState extends State<ChatScreen> {
                     child: Row(
                       children: [
                         Text('duou', style: display(28, color: Colors.white)),
-                        if (_where != null) ...[const SizedBox(width: 10), _WherePill(_where!)],
+                        if (_s.where case final where?) ...[const SizedBox(width: 10), _WherePill(where)],
                         const Spacer(),
                         _RoundButton(Icons.history_rounded, () {
                           Navigator.push(context, MaterialPageRoute(builder: (_) => const MemoryScreen()));
                         }),
                         const SizedBox(width: 8),
-                        _RoundButton(Icons.close_rounded, () => Navigator.maybePop(context)),
+                        _RoundButton(Icons.close_rounded, _close),
                       ],
                     ),
                   ),
                 ),
-                // Duou's eyes: swipe down to go back home.
+                // Duou's eyes: swipe down to go back home; a chat still working carries on in the background.
                 GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onVerticalDragEnd: (d) => (d.primaryVelocity ?? 0) > 150 ? Navigator.maybePop(context) : null,

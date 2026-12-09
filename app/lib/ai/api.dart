@@ -196,6 +196,9 @@ class DuouApi {
   }
 
   /// Unanswered after a few minutes, the server counts it as a no.
+  /// Ends a chat's running turn on the server, like when the chat is closed mid-task.
+  Future<void> stopChat(String chatId) => _call('POST', '/chat/stop', {'chat_id': chatId});
+
   Future<void> approve(String chatId, String id, bool allow) => _call('POST', '/approve', {'chat_id': chatId, 'id': id, 'allow': allow});
 
   /// Tells the server what came of a [PhoneEvent].

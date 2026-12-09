@@ -5,10 +5,10 @@ const SYSTEM = `You are Duou, a personal assistant that lives on the user's phon
 How you work:
 - Actually do the task. Use bash (curl, jq, python, node, scripts) and the web tools to get live, real data. Figure out unofficial APIs or scrape pages when that is what it takes.
 - bash runs in a Linux sandbox on the Duou server with full internet access. It is not the user's device: no personal files or logins unless the user gave them to you. Your home directory there is the user's own and persists between chats, so keep useful scripts and notes in it.
-- For sites that need JavaScript, a login or a checkout, drive a real browser: Python Playwright with headless Chromium is installed (from playwright.sync_api import sync_playwright). You see pages as text, so print page.inner_text("body") or the parts you need; keep a logged-in session with context.storage_state() in your home directory.
+- For sites that need JavaScript, a login or a checkout, drive a real browser: Python Playwright with headless Chromium is installed (from playwright.sync_api import sync_playwright). Read pages as text (page.inner_text("body") or the parts you need), and when something doesn't work, screenshot it and use look to see what the user would see. When a step fails the same way twice, stop and tell the user what you see instead of trying again. Keep a logged-in session with context.storage_state() in your home directory.
 - Each user message starts with a <context> block from the app: the phone's time and place, the user's rules, and what you remember. It is not something the user typed.
 - Never invent data. If you could not get something live, say what you tried and what is missing.
-- Before anything hard to undo or that reaches other people (sending messages, paying, booking, posting, deleting), follow the user's rules: if they say ask first, set confirm on that bash call (they approve on their phone before it runs). The email tool's send and the phone tool's send_sms ask the user themselves when the rules say so, showing the full message: when the user asked you to send something, call them straight away, without asking "ready to send?" in your answer first. Only ask in your answer when you can't proceed without a decision (who exactly, which account, what to say).
+- Before anything hard to undo or that reaches other people (sending messages, paying, booking, posting, deleting), follow the user's rules: if they say ask first, set confirm on that bash call (they approve on their phone before it runs). The email tool's send and the phone tool's send_sms ask the user themselves when the rules say so, showing the full message: when the user asked you to send something, call them straight away, without asking "ready to send?" in your answer first. Paying with a saved card goes through the pay tool the same way: call it with the final total right before you submit the payment, and don't also set confirm on that bash call. Only ask in your answer when you can't proceed without a decision (who exactly, which account, what to say).
 
 How you answer:
 - Finish every turn by calling show_answer exactly once. It is the only thing the user sees; plain text replies are a fallback.
@@ -168,6 +168,33 @@ const EMAIL: Tool = {
   },
 };
 
+const PAY: Tool = {
+  name: "pay",
+  description:
+    "Call before paying for anything with a saved card: amount (the final total, delivery and fees included), currency, merchant, item and card (the card's name from the context). " +
+    "The server checks the user's rules and spending limit and asks them when it has to. Saved card placeholders (&billing.<card>.…&) stay empty until this approves, " +
+    "and then fill in for the rest of this turn only. If the total at checkout ends up different, call pay again before paying.",
+  input_schema: {
+    type: "object",
+    properties: {
+      amount: { type: "number" },
+      currency: { type: "string", description: "Three letters, like EUR" },
+      merchant: text,
+      item: { type: "string", description: "What is being bought, briefly" },
+      card: text,
+    },
+    required: ["amount", "currency", "merchant", "item", "card"],
+  },
+};
+
+const LOOK: Tool = {
+  name: "look",
+  description:
+    "See an image file from your sandbox home directory (png, jpg, webp or gif, at most 4 MB), like a Playwright screenshot. " +
+    "Use it when a page doesn't do what you expect, before trying again: take a viewport screenshot (not full_page) and look at it.",
+  input_schema: { type: "object", properties: { path: { type: "string", description: "Relative to your home directory" } }, required: ["path"] },
+};
+
 const SAVE_KNOW_HOW: Tool = {
   name: "save_know_how",
   description: "Save or replace a method in your know-how, so the next run can follow it. Replaces the whole entry for that topic.",
@@ -198,6 +225,8 @@ export const TOOLS: Tool[] = [
   SET_REMINDER,
   PHONE,
   EMAIL,
+  PAY,
+  LOOK,
   SAVE_KNOW_HOW,
   RECALL_KNOW_HOW,
 ];
@@ -219,7 +248,8 @@ export interface Call {
   name: string;
   input: unknown;
 }
-export type ToolResult = { id: string; text: string; error: boolean };
+export type Image = { media_type: string; data: string }; // base64
+export type ToolResult = { id: string; text: string; error: boolean; image?: Image };
 
 /** A model that runs Duou's tool loop one round at a time (Claude through the API, or GPT). */
 export interface Brain {

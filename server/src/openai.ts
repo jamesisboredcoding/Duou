@@ -102,7 +102,13 @@ export function openaiBrain(items: Item[]): Brain {
       return { calls, text, cents, refused: output.some((o) => o.type === "message" && (o.content as Item[] | undefined)?.some((c) => c.type === "refusal")) };
     },
     reply(results) {
-      items.push(...results.map((r) => ({ type: "function_call_output", call_id: r.id, output: r.text })));
+      items.push(
+        ...results.map((r) => ({
+          type: "function_call_output",
+          call_id: r.id,
+          output: r.image ? [{ type: "input_image", image_url: `data:${r.image.media_type};base64,${r.image.data}` }, { type: "input_text", text: r.text }] : r.text,
+        })),
+      );
     },
     history: () => closeOpenAI(items),
   };

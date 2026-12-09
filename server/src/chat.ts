@@ -1,16 +1,16 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { randomUUID } from "node:crypto";
-import { COMPLEX_MODEL, DEFAULT_MODEL, PRICES, SYSTEM_PROMPT, TOOLS, type Brain, type Call } from "./agent.ts";
+import { COMPLEX_MODEL, DEFAULT_MODEL, PRICES, SYSTEM_PROMPT, TOOLS, type Brain, type Call, type Image, type ToolResult } from "./agent.ts";
 import { cliTurn } from "./cli.ts";
 import { memory, ownerJobs, recordSpend, settings, sql, type Memory, type Settings, type User } from "./db.ts";
 import { follow, unfollow } from "./news.ts";
 import { closeOpenAI, OPENAI_MODEL, openaiBrain, openaiMessage } from "./openai.ts";
 import { notify } from "./push.ts";
-import { bash } from "./sandbox.ts";
+import { bash, readImage, stopCommands } from "./sandbox.ts";
 import { smallJson } from "./small.ts";
 import { draftMail, listAccounts, previewSend, readMail, searchMail, sendMail } from "./mail.ts";
-import { secretsVault } from "./secrets.ts";
-import { fill, locationVault, mergeVaults, scrub } from "./vault.ts";
+import { secretsVault, slug } from "./secrets.ts";
+import { fill, locationVault, mergeVaults, scrub, type Vault } from "./vault.ts";
 
 export type Send = (event: Record<string, unknown>) => void;
 type Msg = Anthropic.Beta.BetaMessageParam;
@@ -38,6 +38,16 @@ export class Forbidden extends Error {}
 
 const pending = new Map<string, { resolve: (allow: boolean) => void; userId: string; chatId: string; id: string; title: string; detail: string }>();
 const busy = new Set<string>();
+const stopped = new Set<string>();
+
+/** The user closed the chat mid-turn: end it, kill what it's running, and turn down what it's waiting on. */
+export async function stopTurn(userId: string, chatId: string) {
+  if (!busy.has(chatId)) return false;
+  stopped.add(chatId);
+  for (const p of [...pending.values()]) if (p.chatId === chatId) p.resolve(false);
+  await stopCommands(userId); // shortcut: also stops the account's commands in its other chats; per-chat process groups if that matters
+  return true;
+}
 const phoneCalls = new Map<string, (result: { ok: boolean; text: string }) => void>();
 const PHONE_TIMEOUT_MS = 30_000;
 const APPROVAL_TIMEOUT_MS = 5 * 60_000;
@@ -127,7 +137,14 @@ function claudeBrain(client: Anthropic, model: string, messages: Msg[]): Brain {
       };
     },
     reply(results) {
-      messages.push({ role: "user", content: results.map((r) => ({ type: "tool_result" as const, tool_use_id: r.id, content: r.text, is_error: r.error })) });
+      const content = (r: ToolResult) =>
+        r.image
+          ? [
+              { type: "image" as const, source: { type: "base64" as const, media_type: r.image.media_type as "image/png", data: r.image.data } },
+              { type: "text" as const, text: r.text },
+            ]
+          : r.text;
+      messages.push({ role: "user", content: results.map((r) => ({ type: "tool_result" as const, tool_use_id: r.id, content: content(r), is_error: r.error })) });
     },
     history: () => closeDangling(messages),
   };
@@ -218,15 +235,24 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
     steps.push(label);
     send({ type: "step", label, code });
   };
+  // Saved cards fill in only after pay approves them, so the spending rules hold whatever the model does.
+  const paid = new Set<string>();
+  const usable = () => withCards(vault, paid);
   const exec = async (call: Call) => {
+    if (stopped.has(chat.id)) return { id: call.id, text: "The user stopped this chat. Don't do anything else.", error: true };
+    if (call.name === "pay") {
+      const r = await approvePay(user, chat.id, call, vault, send, signal, step);
+      if (r.card) paid.add(r.card);
+      return { id: call.id, text: r.text, error: r.error };
+    }
     // Know-how is kept, so it stays in placeholders: a filled-in value would outlive the turn it was hidden in.
     if (call.name === "email" && mailBlocked)
       return { id: call.id, text: "Email is kept from GPT in Settings → Advanced. Tell the user to ask in a chat that runs on Claude.", error: true };
-    const filled = call.name === "save_know_how" ? call : { ...call, input: fill(call.input, call.name === "show_answer" ? shown : vault) };
+    const filled = call.name === "save_know_how" ? call : { ...call, input: fill(call.input, call.name === "show_answer" ? shown : usable()) };
     if (call.name === "show_answer") out.answer = filled.input as Record<string, unknown>;
     // Steps show the command run, so they get scrubbed too: a filled-in password mustn't show in the chat.
     const r = await runTool(client, user, chat.id, filled, send, signal, (l, c) => step(scrub(l, vault), c && scrub(c, vault)));
-    return { id: call.id, text: scrub(r.text, vault), error: r.error };
+    return { id: call.id, text: scrub(r.text, vault), error: r.error, image: r.image };
   };
 
   try {
@@ -245,7 +271,7 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
             ...closeDangling(chat.messages as Msg[]),
             { role: "user", content: [{ type: "text", text: context }, { type: "text", text: req.message }, ...files] },
           ]);
-      for (let round = 0; !out.answer; round++) {
+      for (let round = 0; !out.answer && !stopped.has(chat.id); round++) {
         if (round >= MAX_ROUNDS) {
           send({ type: "error", message: "That took more steps than I allow in one go. Tell me to keep going." });
           break;
@@ -274,6 +300,7 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
     throw e;
   } finally {
     busy.delete(chat.id);
+    const wasStopped = stopped.delete(chat.id);
     // Logged even when the turn failed: the calls that ran were still paid for.
     recordSpend(user.id, viaCli ? "claude_subscription" : gpt ? "openai" : "claude_api", "chat", viaCli ? cliCents : chat.cost - costBefore);
     if (!failed) {
@@ -283,11 +310,12 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
       ).catch((e) => console.warn(`[${chat.id}] couldn't save the conversation`, e));
     }
     const answer = out.answer;
-    const final = answer ?? (out.text.trim() ? { headline: out.text.trim(), done: "Finished", mood: "neutral", blocks: [] } : null);
+    const final = wasStopped ? null : answer ?? (out.text.trim() ? { headline: out.text.trim(), done: "Finished", mood: "neutral", blocks: [] } : null);
     if (final && !failed) send({ type: "answer", ...final });
     send({ type: "done" });
     await saveTurn(user, chat.id, req.message, final, steps, prefs).catch((e) => console.warn(`[${chat.id}] save failed`, e));
-    console.log(`[${chat.id.slice(0, 8)}] ${viaCli ? "claude code" : chat.model}, ${steps.length} steps, chat total ${chat.cost.toFixed(1)}¢`);
+    console.log(`[${chat.id.slice(0, 8)}] ${viaCli ? "claude code" : chat.model}, ${steps.length} steps, chat total ${chat.cost.toFixed(1)}¢${wasStopped ? ", stopped" : ""}`);
+    if (wasStopped) return ""; // nothing to tell the user: they stopped it
   }
   return typeof out.answer?.["headline"] === "string" ? (out.answer["headline"] as string) : out.text.trim();
 }
@@ -301,7 +329,7 @@ async function runTool(
   send: Send,
   signal: AbortSignal,
   step: (label: string, code?: string) => void,
-): Promise<{ text: string; error: boolean }> {
+): Promise<{ text: string; error: boolean; image?: Image }> {
   const input = (call.input ?? {}) as Record<string, unknown>;
   try {
     switch (call.name) {
@@ -316,6 +344,10 @@ async function runTool(
         step(stepLabel("bash", input), command);
         const r = await bash(user.id, command, typeof input.timeout === "number" ? input.timeout : 120);
         return { text: `exit ${r.code}\n${r.output || "(no output)"}`, error: false };
+      }
+      case "look": {
+        step(`Looking at ${clip(str(input.path), 40)}`);
+        return { text: str(input.path), error: false, image: await readImage(user.id, str(input.path)) };
       }
       case "email": {
         switch (input.action) {
@@ -454,6 +486,49 @@ export async function isComplex(client: Anthropic, message: string, owner = fals
   }
 }
 
+/** The vault with every saved card taken out, except the ones pay approved. */
+export const withCards = (vault: Vault, paid: Set<string>): Vault => ({
+  values: new Map([...vault.values].filter(([k]) => !k.startsWith("billing.") || paid.has(k.split(".")[1]!))),
+  near: vault.near,
+});
+
+/** What a payment needs: go ahead, ask the user, or refuse. The limit is in euros, so other currencies always ask. */
+export function payDecision(amount: number, currency: string, rule: string, limit: number): "go" | "ask" | "never" {
+  if (rule === "never") return "never";
+  return rule === "just_do_it" && currency === "EUR" && amount <= limit ? "go" : "ask";
+}
+
+/** The pay tool: checks the user's rule and spending limit, asks on the phone when needed, and names the card to unlock. */
+async function approvePay(user: User, chatId: string, call: Call, vault: Vault, send: Send, signal: AbortSignal, step: (label: string) => void) {
+  const input = (call.input ?? {}) as Record<string, unknown>;
+  const amount = Number(input.amount);
+  const currency = str(input.currency).trim().toUpperCase() || "EUR";
+  const merchant = clip(str(input.merchant), 60);
+  const card = slug(str(input.card));
+  const cards = [...new Set([...vault.values.keys()].filter((k) => k.startsWith("billing.")).map((k) => k.split(".")[1]!))];
+  if (!(amount > 0)) return { text: "amount must be the total, above 0", error: true };
+  if (!cards.includes(card)) return { text: `No saved card called ${card || "that"}. Saved cards: ${cards.join(", ") || "none"}.`, error: true };
+  const prefs = await settings(user.id);
+  const money = currency === "EUR" ? `€${amount.toFixed(2)}` : `${amount.toFixed(2)} ${currency}`;
+  const decision = payDecision(amount, currency, prefs.permissions["Pay or book things"] ?? "ask_first", prefs.spending_limit);
+  if (decision === "never") return { text: "The user's rules say never to pay for things. Tell them what you'd buy instead.", error: true };
+  if (decision === "ask") {
+    const last4 = (vault.values.get(`billing.${card}.number`) ?? "").replace(/\s/g, "").slice(-4);
+    const over = currency !== "EUR" ? `Not in euros, so it can't be checked against your €${prefs.spending_limit} limit.` : amount > prefs.spending_limit ? `Above your €${prefs.spending_limit} limit.` : "";
+    const detail = [clip(str(input.item), 300), `Card: ${card}${last4 ? ` •••• ${last4}` : ""}`, over].filter(Boolean).join("\n");
+    if (!(await askPhone(user.id, chatId, call.id, `Pay ${money} to ${merchant}?`, detail, send, signal))) {
+      step("You said no, so I didn't pay");
+      return { text: "The user said no. Don't pay.", error: true };
+    }
+  }
+  step(`Paying ${money} to ${merchant}`);
+  return {
+    text: `Approved: ${money} to ${merchant}. &billing.${card}.…& placeholders now fill in for this turn. Pay exactly this total; if it changes, call pay again first.`,
+    error: false,
+    card,
+  };
+}
+
 function askPhone(userId: string, chatId: string, id: string, title: string, command: string, send: Send, signal: AbortSignal) {
   return new Promise<boolean>((resolve) => {
     const key = `${chatId}:${id}`;
@@ -527,14 +602,14 @@ export function contextText(ctx: PhoneContext = {}, mem: Memory = { facts: [], t
       "",
       "The user's rules for acting on their behalf:",
       ...Object.entries(prefs.permissions).map(([what, p]) => `- ${what}: ${PERMISSION_TEXT[p] ?? p}`),
-      `- Spending: never above €${prefs.spending_limit} without asking, even where allowed.`,
+      `- Spending: the pay tool asks the user above €${prefs.spending_limit}, even where paying is allowed.`,
     );
   }
   if (mem.facts.length) lines.push("", "Things you remember for good:", ...mem.facts.map((f) => `- ${f}`));
   if (mem.secrets?.length)
     lines.push(
       "",
-      "The user's saved secrets, kept from you. Write the placeholder in a tool call and the real value is filled in; tool results show the placeholder again. Use billing ones only for a purchase the user asked for and their rules allow. Never put them in know-how as values (placeholders are fine), and never ask the user to type a secret in chat that is saved here:",
+      "The user's saved secrets, kept from you. Write the placeholder in a tool call and the real value is filled in; tool results show the placeholder again. Billing ones stay empty until the pay tool approves that purchase. Never put them in know-how as values (placeholders are fine), and never ask the user to type a secret in chat that is saved here:",
       ...mem.secrets.map((k) => `- &${k}&`),
     );
   if (mem.mail?.length) lines.push("", "Email accounts (use the email tool with the label):", ...mem.mail.map((m) => `- ${m}`));

@@ -121,6 +121,9 @@ Everything lives in `server/.env`:
 - **Cards, passwords and addresses** are saved in Settings → Billing, Passwords and Addresses, encrypted in the database (AES-256-GCM).
   No model ever sees them: it writes placeholders like `&passwords.tamo.password&`, and the server fills them in
   only inside the tool that uses them, then scrubs them out of what comes back and out of the steps shown in chat.
+- **Payments are checked by the server.** A saved card's placeholders stay empty until the agent calls the pay
+  tool with the total and the shop. The server then applies your "Pay or book things" rule and spending limit
+  (anything above the limit, or not in euros, always asks you), so the model can't pay around them with that card.
 - **Your data is yours:** export everything or delete your account (and all its data) in Settings.
 - **One thing to know:** the server container gets the host's Docker socket so it can run commands in the sandbox,
   which makes it as powerful as root on that machine. The sandbox itself gets no such access.

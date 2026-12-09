@@ -83,7 +83,8 @@ export async function mcp(token: string, msg: Record<string, unknown>): Promise<
         return ok({ content: [{ type: "image", data: p.data, mimeType: p.media_type }] });
       }
       const r = await turn.exec({ id: randomUUID(), name: String(params.name), input: params.arguments ?? {} });
-      return ok({ content: [{ type: "text", text: r.text }], isError: r.error });
+      const image = r.image ? [{ type: "image", data: r.image.data, mimeType: r.image.media_type }] : [];
+      return ok({ content: [...image, { type: "text", text: r.text }], isError: r.error });
     }
     default:
       return { status: 200, body: { jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `No method ${String(msg.method)}` } } };
