@@ -176,7 +176,8 @@ class WorkTrail extends StatefulWidget {
 }
 
 class _WorkTrailState extends State<WorkTrail> with SingleTickerProviderStateMixin {
-  late final _spin = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400))..repeat();
+  // Spins only while live: a finished trail's controller would otherwise ask for a frame forever, one per past turn.
+  late final _spin = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400));
   final _started = DateTime.now();
   Timer? _tick;
   bool _open = false;
@@ -184,7 +185,24 @@ class _WorkTrailState extends State<WorkTrail> with SingleTickerProviderStateMix
   @override
   void initState() {
     super.initState();
-    _tick = Timer.periodic(const Duration(seconds: 1), (_) => widget.live ? setState(() {}) : null);
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(WorkTrail old) {
+    super.didUpdateWidget(old);
+    _sync();
+  }
+
+  void _sync() {
+    if (widget.live) {
+      if (!_spin.isAnimating) _spin.repeat();
+      _tick ??= Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+    } else {
+      _spin.stop();
+      _tick?.cancel();
+      _tick = null;
+    }
   }
 
   @override
@@ -698,9 +716,9 @@ class PermissionChoice extends StatelessWidget {
 }
 
 class ThreadCard extends StatelessWidget {
-  const ThreadCard(this.t, {super.key, this.onKeep, this.onTap});
+  const ThreadCard(this.t, {super.key, this.onKeep, this.onTap, this.onLongPress});
   final MemoryThread t;
-  final VoidCallback? onKeep, onTap;
+  final VoidCallback? onKeep, onTap, onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -714,6 +732,7 @@ class ThreadCard extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

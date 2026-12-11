@@ -11,6 +11,7 @@ import { mcp, subscriptionUsage } from "./cli.ts";
 import { addDevice, notify } from "./push.ts";
 import { startSchedule } from "./schedule.ts";
 import { deleteSecret, KINDS, listSecrets, saveSecret, slug, type Kind } from "./secrets.ts";
+import { tick as watchTick } from "./watch.ts";
 
 await migrate(); // fails at startup, not on the first request, if Postgres isn't reachable
 const client = new Anthropic();
@@ -78,7 +79,7 @@ async function chat(req: IncomingMessage, res: ServerResponse, user: User) {
 
 /** Home: what's waiting on you, a short brief Duou writes from your open topics, reminders and news, and what finished. */
 async function home(user: User) {
-  const [[me], open, reminders, done, feed, mail, jobs] = await Promise.all([
+  const [[me], open, reminders, done, feed, mail, jobs, alerts] = await Promise.all([
     sql()<{ tz_offset_min: number | null }[]>`select tz_offset_min from users where id = ${user.id}`,
     sql()<{ chat_id: string; title: string; summary: string; loose_end: string }[]>`
       select chat_id, title, summary, loose_end from threads
@@ -93,8 +94,10 @@ async function home(user: User) {
       order by t.created_at desc limit 10`,
     news(user.id),
     sql()<{ sender: string; subject: string; why: string }[]>`select sender, subject, why from mail_alerts
-      where user_id = ${user.id} and at > now() - interval '2 days' order by at desc limit 4`,
+      where user_id = ${user.id} and not replied and at > now() - interval '2 days' order by at desc limit 4`,
     ownerJobs(),
+    sql()<{ title: string; message: string }[]>`select title, message from watch_alerts
+      where user_id = ${user.id} and at > now() - interval '2 days' order by at desc limit 4`,
   ]);
   const offset = me?.tz_offset_min ?? 0;
   const local = (d: Date) => new Date(d.getTime() + offset * 60_000).toISOString().slice(0, 16).replace("T", " ");
@@ -108,6 +111,7 @@ async function home(user: User) {
     news: matches.map((m) => ({ title: m.title, source: m.source, topic: m.topic, link: m.link })),
     // Email is sensitive: it only goes into the brief when the brief's model may read it.
     mail: jobs.brief !== "openai" || jobs.sensitive === "openai" ? [...mail] : [],
+    alerts: jobs.brief !== "openai" || jobs.sensitive === "openai" ? [...alerts] : [], // watchers may read private pages too
   }, user.owner);
   await sql()`update users set last_seen = now() where id = ${user.id}`;
   return { approvals: waiting(user.id), brief: sentences, done: finished, news: matches };
@@ -115,7 +119,7 @@ async function home(user: User) {
 
 async function exportAll(user: User) {
   const id = user.id;
-  const [[profile], facts, chats, turns, threads, reminders, feeds, interests, news_matches, know_how, spend, secrets, mail_accounts] = await Promise.all([
+  const [[profile], facts, chats, turns, threads, reminders, feeds, interests, news_matches, know_how, spend, secrets, mail_accounts, watchers, watch_alerts] = await Promise.all([
     sql()`select email, settings, created_at from users where id = ${id}`,
     sql()`select text, created_at from facts where user_id = ${id}`,
     sql()`select id, "where", model, title, created_at from chats where user_id = ${id}`,
@@ -123,14 +127,16 @@ async function exportAll(user: User) {
     sql()`select chat_id, title, summary, loose_end, kept, updated_at from threads where user_id = ${id}`,
     sql()`select at, title, sent from reminders where user_id = ${id}`,
     sql()`select url from feeds where user_id = ${id}`,
-    sql()`select topic, created_at from interests where user_id = ${id}`,
+    sql()`select topic, notes, created_at from interests where user_id = ${id}`,
     sql()`select item_id, topic, reason, created_at from news_matches where user_id = ${id}`,
     sql()`select topic, how, updated_at from know_how where user_id = ${id}`,
     sql()`select brain, job, cents, at from spend where user_id = ${id} order by at`,
     sql()`select kind, label, updated_at from secrets where user_id = ${id}`, // names only: an export file shouldn't carry passwords
     sql()`select label, address, imap_host, smtp_host, created_at from mail_accounts where user_id = ${id}`,
+    sql()`select title, kind, run, criteria, every_min, once, next_at, last_run, created_at from watchers where user_id = ${id}`,
+    sql()`select title, message, at from watch_alerts where user_id = ${id} order by at`,
   ]);
-  return { exported_at: new Date().toISOString(), profile, facts, chats, turns, threads, reminders, feeds, interests, news_matches, know_how, spend, secrets, mail_accounts };
+  return { exported_at: new Date().toISOString(), profile, facts, chats, turns, threads, reminders, feeds, interests, news_matches, know_how, spend, secrets, mail_accounts, watchers, watch_alerts };
 }
 
 async function signIn(res: ServerResponse, userId: string) {
@@ -269,6 +275,11 @@ const route = async (req: IncomingMessage, res: ServerResponse) => {
   }
 
   const chatPath = url.pathname.match(/^\/chats\/([\w-]+)$/);
+  if (method === "DELETE" && chatPath) {
+    // Its turns and topic go with it (cascade), so the Home brief stops mentioning it.
+    await sql()`delete from chats where id = ${chatPath[1]!} and user_id = ${user.id}`;
+    return json(res, 200, { ok: true });
+  }
   if (method === "GET" && chatPath) {
     if (!(await ownsChat(user.id, chatPath[1]!))) return json(res, 404, { error: "No such chat" });
     const turns = await sql()`select prompt, answer, steps, created_at from turns where chat_id = ${chatPath[1]!} order by id`;
@@ -322,3 +333,13 @@ createServer(async (req, res) => {
 startPolling(client);
 startMailWatch(client);
 startSchedule();
+// Watchers and scheduled tasks run a whole turn with no phone on the line: approvals go out as notifications.
+const headless = async (user: User, message: string, onChat: (chatId: string) => void) => {
+  const [u] = await sql()<{ tz_offset_min: number | null }[]>`select tz_offset_min from users where id = ${user.id}`;
+  const off = u?.tz_offset_min ?? 0, abs = Math.abs(off);
+  const now = `${new Date(Date.now() + off * 60_000).toISOString().slice(0, 19)}${off < 0 ? "-" : "+"}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
+  const gone = new AbortController();
+  gone.abort();
+  return runTurn(client, user, { message, context: { now } }, (e) => e.type === "chat" && onChat(String(e.chat_id)), gone.signal);
+};
+setInterval(() => void watchTick(client, headless).catch((e) => console.warn("[watch]", e instanceof Error ? e.message : e)), 60_000);

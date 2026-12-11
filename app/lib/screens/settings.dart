@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../ai/api.dart';
+import '../ai/blocks.dart';
 import '../components.dart';
 import '../mascot.dart';
 import '../state.dart';
@@ -35,6 +36,46 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return p == null || p.length != 2 ? fallback : TimeOfDay(hour: int.parse(p[0]), minute: int.parse(p[1]));
   }
 
+  Future<void> _personality() async {
+    final c = TextEditingController(text: app.personality);
+    final save = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      builder: (s) => Padding(
+        padding: EdgeInsets.fromLTRB(20, 20, 20, 20 + MediaQuery.viewInsetsOf(s).bottom),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('How I should be', style: display(22)),
+            const SizedBox(height: 6),
+            Text('In your own words. I\'ll keep to it in every chat.', style: body(14, color: C.muted)),
+            const SizedBox(height: 14),
+            TextField(
+              controller: c,
+              autofocus: true,
+              minLines: 3,
+              maxLines: 8,
+              maxLength: 600,
+              style: body(15, weight: FontWeight.w500),
+              decoration: InputDecoration(
+                filled: true,
+                fillColor: C.bg,
+                hintText: 'Call me Jim. Be more to the point in the mornings.',
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+              ),
+            ),
+            const SizedBox(height: 18),
+            DButton('Save', kind: ActionKind.needsYou, expand: true, onTap: () => Navigator.pop(s, true)),
+          ],
+        ),
+      ),
+    );
+    if (save == true) await _save(() => app.set({'personality': c.text.trim()}));
+    c.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -57,7 +98,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       peek: Mascot(eyeScale: 0.55, shadow: false),
                     ),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 40),
+                      padding: EdgeInsets.fromLTRB(16, 0, 16, 40 + MediaQuery.paddingOf(context).bottom), // clear of the navigation bar
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -80,6 +121,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 title: 'Sounds',
                                 subtitle: 'My little beeps while I talk, and the notification chime',
                                 trailing: DSwitch(value: app.sounds, onChanged: (v) => _save(() => app.set({'sounds': v}))),
+                              ),
+                            ],
+                          ),
+                          const SectionTitle('Personality', sub: 'How I talk to you.'),
+                          SectionCard(
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('Humour', style: body(16, weight: FontWeight.w600)),
+                                    const SizedBox(height: 8),
+                                    _BrainChoice(
+                                      value: app.humor,
+                                      options: const [('off', 'None'), ('light', 'A little'), ('playful', 'Lots')],
+                                      onChanged: (v) => _save(() => app.set({'humor': v})),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              RowTile(
+                                icon: Icons.edit_note_rounded,
+                                title: 'Anything else',
+                                subtitle: app.personality.isEmpty ? 'Like "call me Jim" or "keep it shorter"' : app.personality,
+                                trailing: chevron,
+                                onTap: _personality,
                               ),
                             ],
                           ),

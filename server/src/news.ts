@@ -1,4 +1,5 @@
-// News for you: poll feeds, embed new items locally, shortlist against followed topics, let Haiku confirm.
+// News for you: poll feeds, embed new items locally, shortlist against followed topics, let Haiku confirm from the
+// headlines, then read the articles that passed and check them against what the user said they want.
 import type Anthropic from "@anthropic-ai/sdk";
 import { smallJson } from "./small.ts";
 import { sql } from "./db.ts";
@@ -70,18 +71,21 @@ async function fetchFeed(url: string): Promise<FeedItem[]> {
 interface Candidate {
   userId: string;
   topic: string;
+  /** What the user said they do and don't want from the topic. */
+  notes: string;
   itemId: string;
   title: string;
   summary: string;
+  link: string;
 }
 
 /** Haiku reads the embedding shortlist and keeps only real matches. */
 async function confirm(client: Anthropic, pairs: Candidate[]) {
   if (!pairs.length) return [];
-  const list = pairs.map((p, i) => `${i}. Topic: ${p.topic}\n   Article: ${p.title}. ${p.summary.slice(0, 200)}`).join("\n");
+  const list = pairs.map((p, i) => `${i}. Topic: ${p.topic}${p.notes ? ` (they said: ${p.notes})` : ""}\n   Article: ${p.title}. ${p.summary.slice(0, 200)}`).join("\n");
   const text = await smallJson(client, "news", {
     system:
-      "You filter a news feed for one person. Keep an article only if it is clearly about the topic they follow, not merely the same field. reason: under 12 words, why it fits.",
+      "You filter a news feed for one person. Keep an article only if it is clearly about the topic they follow, not merely the same field, and fits what they said about it. reason: under 12 words, why it fits.",
     input: list,
     maxTokens: 2048,
     schema: {
@@ -109,15 +113,65 @@ async function confirm(client: Anthropic, pairs: Candidate[]) {
 const SHORTLIST = 0.18;
 const PER_TOPIC = 8;
 /** Best candidates per topic among these items, by cosine of their embeddings. */
-export function shortlist(items: { id: string; title: string; summary: string; vec: number[] }[], interests: { userId: string; topic: string; vec: number[] }[]) {
+export function shortlist(
+  items: { id: string; title: string; summary: string; link: string; vec: number[] }[],
+  interests: { userId: string; topic: string; notes: string; vec: number[] }[],
+): Candidate[] {
   return interests.flatMap((t) =>
     items
       .map((i) => ({ i, score: cosine(i.vec, t.vec) }))
       .filter((x) => x.score >= SHORTLIST)
       .sort((a, b) => b.score - a.score)
       .slice(0, PER_TOPIC)
-      .map(({ i }) => ({ userId: t.userId, topic: t.topic, itemId: i.id, title: i.title, summary: i.summary })),
+      .map(({ i }) => ({ userId: t.userId, topic: t.topic, notes: t.notes, itemId: i.id, title: i.title, summary: i.summary, link: i.link })),
   );
+}
+
+/** An article page as plain text: the <article> when there is one, without scripts, styles and page chrome. */
+export function pageText(html: string) {
+  const part = html.match(/<article[\s>][\s\S]*<\/article>/i)?.[0] ?? html.match(/<body[\s>][\s\S]*<\/body>/i)?.[0] ?? html;
+  return clean(part.replace(/<(script|style|noscript|svg|nav|header|footer|aside)[\s>][\s\S]*?<\/\1>/gi, " "));
+}
+
+async function articleText(url: string) {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(10_000), headers: { "user-agent": "Mozilla/5.0 (compatible; duou-news/1.0)" } });
+    if (!res.ok || !(res.headers.get("content-type") ?? "").includes("html")) return "";
+    return pageText(await res.text()).slice(0, 3000);
+  } catch {
+    return ""; // paywalls and slow sites: the headline check stands
+  }
+}
+
+const VERIFY = {
+  type: "object",
+  properties: { keep: { type: "array", items: { type: "object", properties: { n: { type: "integer" }, reason: { type: "string" } }, required: ["n", "reason"], additionalProperties: false } } },
+  required: ["keep"],
+  additionalProperties: false,
+};
+
+/** Second look, at the articles themselves: does each really cover the topic the way its reader asked? */
+async function verify(client: Anthropic, found: Awaited<ReturnType<typeof confirm>>) {
+  const texts = new Map(await Promise.all([...new Set(found.map((f) => f.link))].map(async (l) => [l, await articleText(l)] as const)));
+  const out: typeof found = [];
+  for (let at = 0; at < found.length; at += 10) {
+    const batch = found.slice(at, at + 10);
+    try {
+      const text = await smallJson(client, "news", {
+        system:
+          "You check news matches for one person before they get a notification. Each entry has the topic they follow, what they said they want from it (wants, may be empty) and the article's text (or its summary when the page couldn't be read). " +
+          "Keep an entry only if the article itself is mainly about the topic and fits what they want: if they asked for only some kind of news (like only releases), drop everything else, however related. reason: under 12 words, why it fits.",
+        input: JSON.stringify(batch.map((f, n) => ({ n, topic: f.topic, wants: f.notes, title: f.title, text: texts.get(f.link) || f.summary }))),
+        maxTokens: 1500,
+        schema: VERIFY,
+      });
+      for (const { n, reason } of (JSON.parse(text) as { keep?: { n: number; reason: string }[] }).keep ?? []) if (batch[n]) out.push({ ...batch[n], reason: reason || batch[n].reason });
+    } catch (e) {
+      console.warn("[news] article check failed, keeping the headline matches", e instanceof Error ? e.message : e);
+      out.push(...batch);
+    }
+  }
+  return out;
 }
 
 /** Saves confirmed matches and tells each person about theirs (one notification per person per pass). */
@@ -162,25 +216,30 @@ export async function poll(client: Anthropic) {
     }
   }
   if (!fresh.length) return;
-  const interests = await sql()<{ user_id: string; topic: string; embedding: number[] }[]>`select user_id, topic, embedding from interests`;
-  const pairs = shortlist(fresh, interests.map((t) => ({ userId: t.user_id, topic: t.topic, vec: t.embedding })));
-  await record(await confirm(client, pairs));
+  const interests = await sql()<{ user_id: string; topic: string; notes: string; embedding: number[] }[]>`select user_id, topic, notes, embedding from interests`;
+  const pairs = shortlist(fresh, interests.map((t) => ({ userId: t.user_id, topic: t.topic, notes: t.notes, vec: t.embedding })));
+  await record(await verify(client, await confirm(client, pairs)));
   console.log(`[news] ${fresh.length} new items, ${pairs.length} shortlisted`);
 }
 
 /** Follow a topic: saved with its embedding, then the last two days of items are searched right away. */
-export async function follow(client: Anthropic, userId: string, topic: string, feeds: string[] = []) {
+/** Follow a topic, or change what the user said about one they follow (notes; undefined keeps the old ones). */
+export async function follow(client: Anthropic, userId: string, topic: string, feeds: string[] = [], notes?: string) {
   for (const url of feeds.filter((f) => /^https?:\/\/\S+$/.test(f)).slice(0, 10)) {
     await sql()`insert into feeds (user_id, url) values (${userId}, ${url}) on conflict do nothing`;
   }
   const [vec] = await embed([topic]);
-  await sql()`insert into interests (user_id, topic, embedding) values (${userId}, ${topic}, ${vec!}) on conflict do nothing`;
+  const [row] = await sql()<{ topic: string; notes: string }[]>`insert into interests (user_id, topic, embedding, notes) values (${userId}, ${topic}, ${vec!}, ${notes ?? ""})
+    on conflict (user_id, lower(topic)) do update set notes = coalesce(${notes ?? null}::text, interests.notes) returning topic, notes`;
   // shortcut: compares in Node (a few hundred items x 384 floats); move to pgvector if items run into the tens of thousands.
-  const recent = await sql()<{ id: string; title: string; summary: string; embedding: number[] }[]>`
-    select id, title, summary, embedding from news_items where created_at > now() - interval '48 hours'`;
-  const pairs = shortlist(recent.map((r) => ({ ...r, vec: r.embedding })), [{ userId, topic, vec: vec! }]);
-  await record(await confirm(client, pairs));
+  const recent = await sql()<{ id: string; title: string; summary: string; link: string; embedding: number[] }[]>`
+    select id, title, summary, link, embedding from news_items where created_at > now() - interval '48 hours'`;
+  const pairs = shortlist(recent.map((r) => ({ ...r, vec: r.embedding })), [{ userId, topic: row!.topic, notes: row!.notes, vec: vec! }]);
+  await record(await verify(client, await confirm(client, pairs)));
 }
+
+export const followed = (userId: string) =>
+  sql()<{ topic: string; notes: string }[]>`select topic, notes from interests where user_id = ${userId} order by created_at`;
 
 export async function unfollow(userId: string, topic: string) {
   await sql()`delete from interests where user_id = ${userId} and lower(topic) = lower(${topic})`;

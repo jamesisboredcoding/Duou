@@ -223,6 +223,7 @@ class DuouApi {
       [for (final a in (await _call('GET', '/mail'))['accounts'] as List) a as Map<String, dynamic>];
   Future<void> addMail(Map<String, Object> account) => _call('POST', '/mail', account);
   Future<void> deleteMail(String label) => _call('DELETE', '/mail', {'label': label});
+  Future<void> deleteChat(String chatId) => _call('DELETE', '/chats/$chatId');
   Future<void> keepThread(String chatId) => _call('PATCH', '/threads', {'chat_id': chatId, 'kept': true});
   Future<String> export() async => const JsonEncoder.withIndent('  ').convert(await _call('GET', '/export'));
   Future<void> deleteAccount() async {

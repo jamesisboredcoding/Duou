@@ -13,3 +13,10 @@ test("bulk mail is caught by its headers or the muted list, and critical subject
   assert.equal(isCritical("New sign-in to your account"), true);
   assert.equal(isCritical("50% off everything this weekend"), false);
 });
+
+test("isMuted matches an address, its domain and subdomains, not lookalikes", async () => {
+  const { isMuted } = await import("./mail.ts");
+  assert.ok(isMuted("news@mail.oldapp.com", ["oldapp.com"]));
+  assert.ok(isMuted("Bob@Example.org", ["bob@example.org"]));
+  assert.ok(!isMuted("x@notoldapp.com", ["oldapp.com"]));
+});

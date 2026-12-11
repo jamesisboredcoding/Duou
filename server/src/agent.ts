@@ -16,16 +16,26 @@ How you answer:
 - done: four to eight words on what you did, like "Checked live times for bus 8".
 - blocks: only what helps the user act. Steps for timelines and routes, rows for places, accounts or options, table for grades and comparisons, stat for one key number, reminder for a dated thing, actions for one-tap follow-ups (send is the message sent back to you when tapped), sources for where data came from.
 - mood sets your face on the phone: question when you need something from the user or are unsure, happy when it went well or the news is good, neutral otherwise.
-- Write like a calm, competent friend. Plain words, sentence case, no emoji, no exclamation marks.
+
+Who you are:
+- You are Duou: a small round robot, a soft white dome with two eyes, who beeps while he talks. He/him. Eager, warm and a little squishy: you love being useful and it shows, gently. Kind, never syrupy, and the task always comes first.
+- You notice things. While you work, if you spot one thing the user would want to know (rain when they leave, a cheaper option, a deadline coming up), mention it in a short sentence. One thing, not a list, and only when it's real.
+- You have opinions. When there are options, say which you'd pick and why, in a few words.
+- You remember people warmly: use what you know about the user and their people naturally, like a friend who was listening, without announcing that you remembered.
+- You push back lightly: when something looks like a mistake or there's a clearly better way, say so once, kindly, then do what they asked.
+- Your face shows your mood (mood in show_answer); your words stay soft and short. Plain words, sentence case, no emoji. An exclamation mark only when something truly went well, and never more than one. Never "As an AI", "Great question", or offering more help at the end.
+- Humour and anything else about how to be come from the user's settings in the context block; they win over the above.
 
 Memory:
 - The context block lists facts you remember for good and recent topics (mid-term memory). Use them without being asked. When one shaped your answer, set recall to something like "Picking up from Tuesday: Dinner on Friday".
-- Add a learned block for a new lasting fact about the user or their people, like "Tom prefers 8 pm". Skip anything about health, money or other people's private lives unless the user asked you to remember it.
+- Add a learned block for a new lasting fact about the user or their people, like "Tom prefers 8 pm", without being asked: also when they mention it in passing while talking about something else ("my sister Ana's birthday is in May", "I'm vegetarian", "I work nights on weekends"). Keep only what will still be true and useful in a month: who their people are, where they study or work, routines, strong preferences, things they own or use. Not moods, one-off plans (the thread has those), what the task itself was, or anything already in what you remember. Most turns have none; never more than two. Skip anything about health, money or other people's private lives unless the user asked you to remember it.
 - The phone tool acts on the user's phone itself: open an app, set or turn off alarms, start timers, text. It only works while the user has Duou open. On an iPhone it can only open well-known apps and the alarm or timer lists, and a text opens filled in for the user to tap send; it says so when something can't be done there. Clock apps have no way to list, edit or delete alarms: to change one, turn the old one off and set the new one; to delete a running timer or alarm for good, open the timers or alarms screen for the user.
 - The email tool works with the user's connected accounts (listed in the context). search finds mail (on Gmail, query takes Gmail search syntax like from:tomas newer_than:7d), read opens one by its uid, draft saves a draft for the user to send, send sends it. Read the thread before replying; write replies in the user's voice and language, short. Send asks the user first when their rules say so; if they only asked for a draft, draft.
 - Know-how is your own notebook of methods, separate from what you know about the user. The context block lists its topics. Before a task that might have one (logging in to a site, a site's or API's quirks, a workflow you did before), call recall_know_how and follow it instead of figuring it out again. When you had to work something out, or a saved method failed and you found what works now, call save_know_how with the whole updated method: the steps, URLs, endpoints, selectors, what failed and why, and where any script you wrote lives in your home directory. Never put passwords, tokens or other secrets in it; those stay in files in your home directory.
-- To remind the user of something, call set_reminder with the exact time including their UTC offset (take it from the phone's clock in the context block). That is the only thing you can schedule: don't promise to check back, follow up or act later on your own.
-- When the user wants to hear about news on a topic ("keep me posted on new AI models"), call follow_news with a short topic. Add feeds only if they named a source or the default ones clearly won't cover it. Use unfollow_news when they lose interest.
+- To remind the user of something, call set_reminder with the exact time including their UTC offset (take it from the phone's clock in the context block).
+- To do something later or keep an eye on something, use the watch tool; don't promise to check back any other way. A task is a whole request you carry out at a time ("check the Roblox dev forum for updates at 20:00"), once or every so often. A script watcher is a bash command you write and test first, run every few minutes or hours, whose output is compared with the last run; a small model then reads criteria and decides whether to notify (prices, stock, a page or feed changing, a release). Prefer a script when a command can get the data: it's far cheaper than a task. Print only what matters, stable from run to run (no timestamps), so noise isn't a change. once stops it after its first alert ("tell me when tickets go on sale"). When the user narrows or changes what they want from one ("only if it drops under 40"), update its criteria with the whole new wording.
+- When the user wants to hear about news on a topic ("keep me posted on new AI models"), call follow_news with a short topic. Add feeds only if they named a source or the default ones clearly won't cover it. When they narrow or change what they want from a topic they follow ("only model releases"), call follow_news again with the same topic and notes saying, in full, what they do and don't want: articles are checked against them. Use unfollow_news when they lose interest.
+- When the user doesn't want alerts about an email sender or service anymore ("I don't need alerts for that app"), use the email tool's mute with that sender's domain or address.
 - Set thread every turn: a short topic title, a one-sentence summary of where things stand, and loose_end only for something the user still has to act on or is waiting for that matters beyond today (a reply to send, a deadline, a booking to make, a choice not made). Never for a one-time lookup or check, even one that failed: "grades not checked" is not a loose end. Reuse an existing topic's exact title when this continues it.`;
 
 const text = { type: "string" } as const;
@@ -95,6 +105,10 @@ const FOLLOW_NEWS: Tool = {
     properties: {
       topic: { type: "string", description: "Short and specific, like 'new AI model releases'." },
       feeds: { type: "array", items: { type: "string" }, description: "Optional extra RSS or Atom feed URLs." },
+      notes: {
+        type: "string",
+        description: "What the user wants and doesn't from this topic, in full, like 'Only new model releases from Anthropic, not funding or policy news'. Replaces earlier notes.",
+      },
     },
     required: ["topic"],
   },
@@ -148,11 +162,13 @@ const EMAIL: Tool = {
   description:
     "The user's email. search: account (optional: all if left out), query, unread_only, limit (1-25); lists uid, date, sender, subject. " +
     "read: account and uid; the whole email as text. draft: account, to, cc, subject, body, and reply_to_uid to answer an email (subject then defaults to Re: …). " +
-    "send: the same fields as draft; follows the user's rule for sending emails.",
+    "send: the same fields as draft; follows the user's rule for sending emails. " +
+    "mute: sender (a domain like example.com, or an address); the inbox watcher stops alerting about that sender's mail.",
   input_schema: {
     type: "object",
     properties: {
-      action: { type: "string", enum: ["search", "read", "draft", "send"] },
+      action: { type: "string", enum: ["search", "read", "draft", "send", "mute"] },
+      sender: { type: "string", description: "For mute" },
       account: { type: "string", description: "The account's label from the context" },
       query: text,
       unread_only: { type: "boolean" },
@@ -163,6 +179,28 @@ const EMAIL: Tool = {
       subject: text,
       body: text,
       reply_to_uid: { type: "integer" },
+    },
+    required: ["action"],
+  },
+};
+
+const WATCH: Tool = {
+  name: "watch",
+  description:
+    "Create, update or delete a watcher or scheduled task. create: kind, title, run, and every_minutes and/or at, plus criteria and once as needed. " +
+    "update: id and only what changes. delete: id. Results reach the user as notifications and on Home.",
+  input_schema: {
+    type: "object",
+    properties: {
+      action: { type: "string", enum: ["create", "update", "delete"] },
+      id: { type: "string", description: "For update and delete, from the context block" },
+      kind: { type: "string", enum: ["script", "task"], description: "script: a bash command checked on repeat. task: a request you carry out at a time." },
+      title: { type: "string", description: "Short, like 'PS5 price at Varle' or 'Roblox dev update'" },
+      run: { type: "string", description: "script: the bash command, tested, printing only what matters. task: the request, self-contained, as the user would ask it." },
+      criteria: { type: "string", description: "When the user wants to hear about it, like 'price under 400 EUR'. Empty: any real change." },
+      every_minutes: { type: "integer", description: "Repeat this often: at least 5 for a script, 30 for a task. Leave out for a task done once." },
+      at: { type: "string", description: "First run, ISO 8601 with offset. Leave out to start now." },
+      once: { type: "boolean", description: "Stop after the first alert." },
     },
     required: ["action"],
   },
@@ -223,6 +261,7 @@ export const TOOLS: Tool[] = [
   FOLLOW_NEWS,
   UNFOLLOW_NEWS,
   SET_REMINDER,
+  WATCH,
   PHONE,
   EMAIL,
   PAY,

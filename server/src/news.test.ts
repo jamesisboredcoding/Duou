@@ -30,3 +30,9 @@ test("cosine of normalized vectors", () => {
   assert.equal(cosine([1, 0], [1, 0]), 1);
   assert.equal(cosine([1, 0], [0, 1]), 0);
 });
+
+test("pageText keeps the article and drops scripts and page chrome", async () => {
+  const { pageText } = await import("./news.ts");
+  const html = `<html><body><nav>Home Blog</nav><article><h1>Claude 6 is out</h1><script>track()</script><p>Anthropic released &amp; shipped it.</p></article><footer>©</footer></body></html>`;
+  assert.equal(pageText(html), "Claude 6 is out Anthropic released & shipped it.");
+});

@@ -3,12 +3,13 @@ import { randomUUID } from "node:crypto";
 import { COMPLEX_MODEL, DEFAULT_MODEL, PRICES, SYSTEM_PROMPT, TOOLS, type Brain, type Call, type Image, type ToolResult } from "./agent.ts";
 import { cliTurn } from "./cli.ts";
 import { memory, ownerJobs, recordSpend, settings, sql, type Memory, type Settings, type User } from "./db.ts";
-import { follow, unfollow } from "./news.ts";
+import { follow, followed, unfollow } from "./news.ts";
 import { closeOpenAI, OPENAI_MODEL, openaiBrain, openaiMessage } from "./openai.ts";
 import { notify } from "./push.ts";
 import { bash, readImage, stopCommands } from "./sandbox.ts";
 import { smallJson } from "./small.ts";
-import { draftMail, listAccounts, previewSend, readMail, searchMail, sendMail } from "./mail.ts";
+import { draftMail, listAccounts, muteSender, previewSend, readMail, searchMail, sendMail } from "./mail.ts";
+import { watcherLines, watchTool } from "./watch.ts";
 import { secretsVault, slug } from "./secrets.ts";
 import { fill, locationVault, mergeVaults, scrub, type Vault } from "./vault.ts";
 
@@ -84,25 +85,36 @@ interface Chat {
   /** Claude Code's session, for chats run on the owner's subscription. */
   session: string | null;
   cost: number;
+  /** Started with /temp: nothing about it is kept after it's closed. */
+  temp: boolean;
 }
 
 const isGpt = (model: string) => OPENAI_MODEL !== "" && model === OPENAI_MODEL;
 
 /** A chat keeps the model family it started with, since each stores its history in its own shape. */
-async function openChat(client: Anthropic, user: User, req: TurnRequest, prefs: Settings): Promise<Chat> {
+async function openChat(client: Anthropic, user: User, req: TurnRequest, prefs: Settings, temp: boolean): Promise<Chat> {
   if (req.chat_id) {
-    const [row] = await sql()<{ model: string; messages: unknown[]; cli_session: string | null; cost_cents: number }[]>`
-      select model, messages, cli_session, cost_cents from chats where id = ${req.chat_id} and user_id = ${user.id}`;
+    const [row] = await sql()<{ model: string; messages: unknown[]; cli_session: string | null; cost_cents: number; temp: boolean }[]>`
+      select model, messages, cli_session, cost_cents, temp from chats where id = ${req.chat_id} and user_id = ${user.id}`;
     if (!row) throw new Forbidden("That chat isn't yours");
+    // /temp partway through: what was kept of this chat goes too.
+    if (temp && !row.temp) {
+      await sql().begin((tx) => [
+        tx`update chats set temp = true where id = ${req.chat_id!}`,
+        tx`delete from turns where chat_id = ${req.chat_id!}`,
+        tx`delete from threads where chat_id = ${req.chat_id!}`,
+      ]);
+    }
     // Chats from the Managed Agents days have no stored messages: they carry on with a fresh context.
     const model = PRICES[row.model] || isGpt(row.model) ? row.model : DEFAULT_MODEL;
-    return { id: req.chat_id, model, messages: row.messages, session: row.cli_session, cost: row.cost_cents };
+    return { id: req.chat_id, model, messages: row.messages, session: row.cli_session, cost: row.cost_cents, temp: temp || row.temp };
   }
   if (prefs.brain === "openai" && !OPENAI_MODEL) throw new Forbidden("GPT isn't set up on this server yet. Pick Claude in Settings.");
-  const model = prefs.brain === "openai" ? OPENAI_MODEL : (await isComplex(client, req.message, user.owner)) ? COMPLEX_MODEL : DEFAULT_MODEL;
+  const model = prefs.brain === "openai" ? OPENAI_MODEL : req.message && (await isComplex(client, req.message, user.owner)) ? COMPLEX_MODEL : DEFAULT_MODEL;
   const id = randomUUID();
-  await sql()`insert into chats (id, user_id, "where", model, title) values (${id}, ${user.id}, 'cloud', ${model}, ${req.message.slice(0, 80)})`;
-  return { id, model, messages: [], session: null, cost: 0 };
+  await sql()`insert into chats (id, user_id, "where", model, title, temp)
+    values (${id}, ${user.id}, 'cloud', ${model}, ${req.message.slice(0, 80) || "Temporary chat"}, ${temp})`;
+  return { id, model, messages: [], session: null, cost: 0, temp };
 }
 
 /** Claude through the Messages API, one round at a time. */
@@ -200,6 +212,9 @@ export function costCents(model: string, u: Anthropic.Beta.BetaUsage) {
 
 /** Runs one turn to the end, even if the phone drops off. Returns the answer's headline, if any. */
 export async function runTurn(client: Anthropic, user: User, req: TurnRequest, send: Send, signal: AbortSignal) {
+  // Commands: for now only /temp, which keeps nothing of the chat once it's closed.
+  const temp = /^\/temp(\s|$)/i.test(req.message.trim());
+  if (temp) req = { ...req, message: req.message.trim().slice(5).trim() };
   const files = attachmentBlocks(req.attachments); // reject unsupported files before anything is created
   const offset = req.context?.now?.match(/([+-])(\d{2}):(\d{2})$/);
   const [mem, prefs] = await Promise.all([
@@ -207,10 +222,16 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
     settings(user.id),
     offset ? sql()`update users set tz_offset_min = ${(offset[1] === "-" ? -1 : 1) * (+offset[2]! * 60 + +offset[3]!)} where id = ${user.id}` : null,
   ]);
-  const chat = await openChat(client, user, req, prefs);
+  const chat = await openChat(client, user, req, prefs, temp);
   if (busy.has(chat.id)) throw new Forbidden("I'm still on your last message in this chat.");
+  send({ type: "chat", chat_id: chat.id, where: chat.temp ? "temp" : "cloud" });
+  if (!req.message && !req.attachments?.length) {
+    const headline = "This chat is temporary: I won't keep it or remember it once you close it.";
+    send({ type: "answer", headline, done: "Started a temporary chat", mood: "neutral", blocks: [] });
+    send({ type: "done" });
+    return headline;
+  }
   busy.add(chat.id);
-  send({ type: "chat", chat_id: chat.id, where: "cloud" });
 
   const gpt = isGpt(chat.model);
   const costBefore = chat.cost;
@@ -223,10 +244,11 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
   const shown = locationVault(req.context?.location);
   const vault = mergeVaults(shown, await secretsVault(user.id).catch(() => locationVault())); // no DUOU_SECRET_KEY: no secrets
   const secrets = [...vault.values.keys()].filter((k) => !k.startsWith("location"));
-  const mail = (await listAccounts(user.id)).map((a) => `${a.label} (${a.address})`);
+  const [mailRows, watchers, news] = await Promise.all([listAccounts(user.id), watcherLines(user.id), followed(user.id)]);
+  const mail = mailRows.map((a) => `${a.label} (${a.address})`);
   // Settings → Advanced decides whether GPT may read email; if not, a GPT chat gets no email tool results.
   const mailBlocked = gpt && (await ownerJobs()).sensitive !== "openai";
-  const context = `<context>\n${contextText(req.context, { ...mem, secrets, mail }, prefs)}\n</context>`;
+  const context = `<context>\n${contextText(req.context, { ...mem, secrets, mail, watchers, news: news.map((n) => (n.notes ? `${n.topic} (${n.notes})` : n.topic)) }, prefs)}\n</context>`;
   const steps: string[] = [];
   const out = { answer: null as Record<string, unknown> | null, text: "" };
   let failed = false;
@@ -305,15 +327,15 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
     recordSpend(user.id, viaCli ? "claude_subscription" : gpt ? "openai" : "claude_api", "chat", viaCli ? cliCents : chat.cost - costBefore);
     if (!failed) {
       await (history
-        ? sql()`update chats set messages = ${sql().json(history as never)}, cost_cents = ${chat.cost} where id = ${chat.id}`
-        : sql()`update chats set cli_session = ${chat.session} where id = ${chat.id}`
+        ? sql()`update chats set messages = ${sql().json(history as never)}, cost_cents = ${chat.cost}, updated_at = now() where id = ${chat.id}`
+        : sql()`update chats set cli_session = ${chat.session}, updated_at = now() where id = ${chat.id}`
       ).catch((e) => console.warn(`[${chat.id}] couldn't save the conversation`, e));
     }
     const answer = out.answer;
     const final = wasStopped ? null : answer ?? (out.text.trim() ? { headline: out.text.trim(), done: "Finished", mood: "neutral", blocks: [] } : null);
     if (final && !failed) send({ type: "answer", ...final });
     send({ type: "done" });
-    await saveTurn(user, chat.id, req.message, final, steps, prefs).catch((e) => console.warn(`[${chat.id}] save failed`, e));
+    if (!chat.temp) await saveTurn(user, chat.id, req.message, final, steps, prefs).catch((e) => console.warn(`[${chat.id}] save failed`, e));
     console.log(`[${chat.id.slice(0, 8)}] ${viaCli ? "claude code" : chat.model}, ${steps.length} steps, chat total ${chat.cost.toFixed(1)}¢${wasStopped ? ", stopped" : ""}`);
     if (wasStopped) return ""; // nothing to tell the user: they stopped it
   }
@@ -372,8 +394,13 @@ async function runTool(
             step(`Sent an email to ${clip(p.mail.to, 40)}`);
             return { text: await sendMail(p.account, p.mail), error: false };
           }
+          case "mute": {
+            const who = await muteSender(user.id, str(input.sender));
+            step(`No more alerts from ${clip(who, 40)}`);
+            return { text: `Muted ${who}: the inbox watcher skips its mail now, unless it looks like a real security or money problem.`, error: false };
+          }
         }
-        return { text: "action must be search, read, draft or send", error: true };
+        return { text: "action must be search, read, draft, send or mute", error: true };
       }
       case "phone": {
         if (signal.aborted) return { text: "Duou isn't open on the phone, so it can't act there. Tell the user to do it, or to ask again with Duou open.", error: true };
@@ -424,12 +451,17 @@ async function runTool(
         if (!topic) return { text: "topic is required", error: true };
         step(`Following news about ${clip(topic, 40)}`);
         const feeds = Array.isArray(input.feeds) ? input.feeds.filter((f): f is string => typeof f === "string") : [];
-        await follow(client, user.id, topic, feeds);
+        await follow(client, user.id, topic, feeds, typeof input.notes === "string" ? input.notes.trim() : undefined);
         return { text: "Following. Matching articles will show up on the user's home screen and as notifications.", error: false };
       }
       case "unfollow_news":
         await unfollow(user.id, str(input.topic));
         return { text: "Stopped following.", error: false };
+      case "watch": {
+        const what = clip(str(input.title), 40) || "a watcher";
+        step(input.action === "delete" ? "Stopping a watcher" : input.action === "update" ? `Changing ${what}` : input.kind === "task" ? `Scheduling ${what}` : `Watching ${what}`);
+        return { text: await watchTool(user.id, input), error: false };
+      }
       case "set_reminder": {
         const at = new Date(str(input.at));
         if (Number.isNaN(at.getTime()) || at.getTime() < Date.now() - 60_000) return { text: "at must be a future ISO time with offset", error: true };
@@ -584,6 +616,12 @@ function weekday(iso?: string) {
   return day.toLocaleDateString("en-GB", { weekday: "long", timeZone: "UTC" });
 }
 
+const HUMOR_TEXT = {
+  off: "none. Stay warm, but no jokes.",
+  light: "a little: a small sweet or dry touch now and then, never in the way of the answer.",
+  playful: "lots: playful and silly when it fits, still never in the way of the answer.",
+};
+
 const PERMISSION_TEXT = { just_do_it: "do it without asking", ask_first: "ask first (the tool or bash confirm asks the user; don't also ask in your answer)", never: "never do it" };
 
 /** The per-turn context block: the time and place, the user's rules, and what Duou remembers. */
@@ -603,7 +641,10 @@ export function contextText(ctx: PhoneContext = {}, mem: Memory = { facts: [], t
       "The user's rules for acting on their behalf:",
       ...Object.entries(prefs.permissions).map(([what, p]) => `- ${what}: ${PERMISSION_TEXT[p] ?? p}`),
       `- Spending: the pay tool asks the user above €${prefs.spending_limit}, even where paying is allowed.`,
+      "",
+      `Humour: ${HUMOR_TEXT[prefs.humor] ?? HUMOR_TEXT.light}`,
     );
+    if (prefs.personality) lines.push(`How the user wants you to be, in their words: ${prefs.personality}`);
   }
   if (mem.facts.length) lines.push("", "Things you remember for good:", ...mem.facts.map((f) => `- ${f}`));
   if (mem.secrets?.length)
@@ -612,6 +653,8 @@ export function contextText(ctx: PhoneContext = {}, mem: Memory = { facts: [], t
       "The user's saved secrets, kept from you. Write the placeholder in a tool call and the real value is filled in; tool results show the placeholder again. Billing ones stay empty until the pay tool approves that purchase. Never put them in know-how as values (placeholders are fine), and never ask the user to type a secret in chat that is saved here:",
       ...mem.secrets.map((k) => `- &${k}&`),
     );
+  if (mem.watchers?.length) lines.push("", "Your watchers and scheduled tasks (change or stop them with the watch tool and the id):", ...mem.watchers.map((w) => `- ${w}`));
+  if (mem.news?.length) lines.push("", "News topics you follow for them:", ...mem.news.map((t) => `- ${t}`));
   if (mem.mail?.length) lines.push("", "Email accounts (use the email tool with the label):", ...mem.mail.map((m) => `- ${m}`));
   if (mem.know_how?.length) lines.push("", "Your know-how (read one with recall_know_how before redoing that kind of task):", ...mem.know_how.map((t) => `- ${t}`));
   if (mem.threads.length) {

@@ -38,8 +38,10 @@ async function briefs(now = new Date()) {
 }
 
 export function startSchedule() {
+  // /temp chats are gone a day after their last message.
+  const temp = () => sql()`delete from chats where temp and updated_at < now() - interval '1 day'`;
   const tick = () =>
-    Promise.all([reminders(), briefs()]).catch((e) => console.warn("[schedule]", e instanceof Error ? e.message : e));
+    Promise.all([reminders(), briefs(), temp()]).catch((e) => console.warn("[schedule]", e instanceof Error ? e.message : e));
   void tick();
   return setInterval(tick, 60_000);
 }

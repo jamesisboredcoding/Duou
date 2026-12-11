@@ -6,6 +6,9 @@ class FakeApi extends DuouApi {
   final sent = <String>[];
 
   @override
+  Future<bool> health() async => true;
+
+  @override
   Future<bool> restore() async => signedIn.value = true;
 
   @override

@@ -34,7 +34,13 @@ You run it yourself: one `docker compose up` on your own machine, and an Android
   off, and **know-how**: its own notes on how it got things done (a site's login, an API's quirks), so the second
   time is quick. You can see, keep and delete what it remembers about you in Settings.
 - **News you follow.** "Keep me posted on new AI model releases" and it watches feeds every 20 minutes. Headlines
-  are shortlisted with a small embedding model on your own machine, and a model confirms the real matches.
+  are shortlisted with a small embedding model on your own machine, a model confirms the real matches, then reads
+  the articles themselves against what you said you want. Narrow it later ("only model releases") and it keeps to that.
+- **Watchers and scheduled tasks.** "Tell me when the PS5 drops under €400" becomes a small script Duou writes and
+  runs on a schedule: when its output changes, a model checks it against what you asked for and only then notifies
+  you, on repeat or just once. "Check the Roblox dev forum at 20:00" runs a whole task at that time.
+- **Temporary chats.** Start a message with `/temp` and Duou works as usual, but keeps nothing of that chat: no
+  history, topic or facts, and the chat itself is deleted a day later.
 - **Reminders and notifications** through Firebase Cloud Messaging (free).
 
 ## Pick your model
@@ -46,6 +52,9 @@ In Settings → Brain, each account picks what runs its chats:
 | **Claude** (default) | The Anthropic API with the server's key | Sonnet for most chats, Opus for really complicated ones, chosen per chat |
 | **My Claude** | The owner's own Claude subscription, through the official Claude Code CLI | Owner only. Shows your session and weekly usage in Settings. Photos and text files work; a PDF sends that message through the API |
 | **GPT** | The OpenAI API | |
+
+For **My Claude**, a Claude Pro plan is the minimum we recommend. If you lean on Duou a lot (long tasks, watchers,
+scheduled tasks, background jobs on your subscription), go for a Max plan so you don't run into usage limits.
 
 No model sees your location: it writes placeholders like `&location&`, and the server fills them in and scrubs them
 back out of what it reads.
@@ -108,6 +117,14 @@ Everything lives in `server/.env`:
 | `OPENAI_PRICES` | no | GPT prices for the spending cap, as `input,output,cached` US cents per million tokens |
 | `DUOU_SESSION_BUDGET_CENTS` | no | Spending cap per chat, default 200 (2 USD) |
 | `TZ` | no | Time zone for the times the server shows, like `Europe/Vilnius` |
+
+## Roadmap
+
+- **Duous talking to each other.** On one server, ask "when is Ana free to go shopping?" and your Duou asks Ana's.
+  Each person whitelists whose Duous may reach theirs, and the answering Duou only shares what the question needs:
+  never secrets, saved logins, cards, addresses or exact location, however it's asked.
+- **Waiting on your PC.** With a desktop companion: "when this download finishes, move it to Projects and run the
+  tests". Duou works out what to wait for (a file, a process, a download), waits for it, then does the task.
 
 ## Privacy and security
 

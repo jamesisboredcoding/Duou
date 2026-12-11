@@ -167,6 +167,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    if (app.sounds) warmUpSounds();
     _input.addListener(() => setState(() {}));
     _focus.addListener(() => setState(() {}));
     // The parked chat, when that's the one being opened (from Home, a notification or the history).
@@ -323,20 +324,21 @@ class _ChatScreenState extends State<ChatScreen> {
                     ).createShader(r),
                     blendMode: BlendMode.dstIn,
                     child: LayoutBuilder(
-                      builder: (context, box) => ListView(
+                      // Built lazily: a long chat only lays out the turns on screen.
+                      builder: (context, box) => ListView.builder(
                         controller: _scroll,
                         padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
-                        children: _turns.isEmpty
-                            ? [_empty()]
-                            : [
-                                // Each turn keeps its own key so its state never moves to another turn.
-                                for (final t in _turns)
-                                  ConstrainedBox(
-                                    key: t.key,
-                                    constraints: BoxConstraints(minHeight: identical(t, _turns.last) ? box.maxHeight - 32 : 0),
-                                    child: _turn(t),
-                                  ),
-                              ],
+                        itemCount: _turns.isEmpty ? 1 : _turns.length,
+                        itemBuilder: (_, i) {
+                          if (_turns.isEmpty) return _empty();
+                          final t = _turns[i];
+                          // Each turn keeps its own key so its state never moves to another turn.
+                          return ConstrainedBox(
+                            key: t.key,
+                            constraints: BoxConstraints(minHeight: i == _turns.length - 1 ? box.maxHeight - 32 : 0),
+                            child: _turn(t),
+                          );
+                        },
                       ),
                     ),
                   ),
@@ -485,6 +487,7 @@ class _WherePill extends StatelessWidget {
     final (icon, label) = switch (where) {
       'pc' => (Icons.desktop_windows_outlined, 'Your PC'),
       'cloud' => (Icons.cloud_outlined, 'Cloud'),
+      'temp' => (Icons.timer_outlined, 'Temporary'),
       _ => (Icons.cloud_off_outlined, 'Offline'),
     };
     return Container(

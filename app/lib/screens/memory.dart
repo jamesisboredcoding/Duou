@@ -55,7 +55,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(18, 0, 18, 40),
+                padding: EdgeInsets.fromLTRB(18, 0, 18, 40 + MediaQuery.paddingOf(context).bottom),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   for (final (status, title) in [
                     (ThreadStatus.open, 'Still open'),
@@ -77,6 +77,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
                                   onError: (Object e) => context.mounted ? toast(context, '$e') : null,
                                 ),
                             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(chatId: t.chatId))),
+                            onLongPress: () => confirmDeleteThread(context, t.chatId, t.title),
                           ),
                         ),
                     ],
@@ -102,6 +103,28 @@ class _MemoryScreenState extends State<MemoryScreen> {
           },
         ),
       );
+}
+
+/// Long-press on a topic: deletes its chat, and with it what the Home brief says about it.
+Future<void> confirmDeleteThread(BuildContext context, String chatId, String title) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: const Text('Delete this thread?'),
+      content: Text('"$title" and its chat go for good, and I stop bringing it up on Home.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep it')),
+        TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Delete')),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  try {
+    await app.deleteThread(chatId);
+    if (context.mounted) toast(context, 'Deleted "$title"');
+  } on Exception catch (e) {
+    if (context.mounted) toast(context, '$e');
+  }
 }
 
 void showFacts(BuildContext context) => showModalBottomSheet(

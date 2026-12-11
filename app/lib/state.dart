@@ -69,6 +69,8 @@ class AppState extends ChangeNotifier {
 
   bool get learn => settings['learn'] != false;
   bool get sounds => settings['sounds'] != false;
+  String get humor => '${settings['humor'] ?? 'light'}';
+  String get personality => '${settings['personality'] ?? ''}';
   List<String> get mailBlock => [for (final s in settings['mail_block'] as List? ?? const []) '$s'];
   bool get paused => settings['paused'] == true;
   int get spendingLimit => (settings['spending_limit'] as num?)?.toInt() ?? 50;
@@ -110,6 +112,13 @@ class AppState extends ChangeNotifier {
   Future<void> keep(MemoryThread t) async {
     await ai.keepThread(t.chatId);
     await load();
+  }
+
+  /// Deletes the chat behind a topic, with its turns; the Home brief drops it on its next load.
+  Future<void> deleteThread(String chatId) async {
+    await ai.deleteChat(chatId);
+    threads.removeWhere((t) => t.chatId == chatId);
+    notifyListeners();
   }
 
   void clear() {

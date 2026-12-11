@@ -66,3 +66,10 @@ test("job picks keep only known jobs and models", () => {
   assert.equal(m.jobs.brief, "my_claude");
   assert.equal(m.jobs.news, "claude");
 });
+
+test("humor takes only its three values; personality is trimmed and capped", async () => {
+  const { DEFAULT_SETTINGS, mergeSettings } = await import("./db.ts");
+  assert.equal(mergeSettings(DEFAULT_SETTINGS, { humor: "playful" }).humor, "playful");
+  assert.equal(mergeSettings(DEFAULT_SETTINGS, { humor: "evil" }).humor, "light");
+  assert.equal(mergeSettings(DEFAULT_SETTINGS, { personality: `  ${"x".repeat(700)} ` }).personality.length, 600);
+});

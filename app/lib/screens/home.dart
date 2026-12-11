@@ -8,6 +8,7 @@ import '../push.dart';
 import '../state.dart';
 import '../theme.dart';
 import 'chat.dart';
+import 'memory.dart';
 import 'settings.dart';
 
 const _days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -159,13 +160,19 @@ class _HomeScreenState extends State<HomeScreen> {
                     ],
                     for (final s in h?.brief ?? const <Sentence>[]) ...[
                       const SizedBox(height: 18),
-                      Text.rich(
-                        TextSpan(
-                          style: text,
-                          children: [
-                            TextSpan(text: s.chip == null ? s.text : '${s.text} '),
-                            if (s.chip case final c?) _chip(_InlineChip(c.label, onTap: () => _act(c))),
-                          ],
+                      GestureDetector(
+                        // Long-press a sentence about a chat to delete that thread, and the sentence with it.
+                        onLongPress: s.chip?.chatId == null
+                            ? null
+                            : () => confirmDeleteThread(context, s.chip!.chatId!, s.text).then((_) => _load()),
+                        child: Text.rich(
+                          TextSpan(
+                            style: text,
+                            children: [
+                              TextSpan(text: s.chip == null ? s.text : '${s.text} '),
+                              if (s.chip case final c?) _chip(_InlineChip(c.label, onTap: () => _act(c))),
+                            ],
+                          ),
                         ),
                       ),
                     ],

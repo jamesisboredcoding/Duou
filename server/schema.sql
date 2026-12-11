@@ -195,3 +195,43 @@ alter table users add column if not exists brief_key text;
 alter table chats add column if not exists messages jsonb not null default '[]';
 alter table chats add column if not exists cost_cents real not null default 0;
 alter table chats add column if not exists cli_session text;
+
+-- /temp chats: used like any other while open, but no turns, topic or facts are kept, and the chat itself goes after a day.
+alter table chats add column if not exists temp boolean not null default false;
+
+-- What the user said about a followed news topic beyond its name ("only model releases"), used when judging matches.
+alter table interests add column if not exists notes text not null default '';
+
+-- Watchers and scheduled tasks. script: a bash command run in the sandbox every every_min; when its output changes, a
+-- small model reads criteria and decides whether to tell the user. task: a whole Duou turn run at next_at (again every
+-- every_min if set). A row is deleted when it has nothing left to do.
+create table if not exists watchers (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references users on delete cascade,
+  title text not null,
+  kind text not null check (kind in ('script', 'task')),
+  run text not null,
+  criteria text not null default '',
+  every_min int,
+  once boolean not null default false,
+  next_at timestamptz not null,
+  last_output text,
+  last_run timestamptz,
+  last_error text,
+  created_at timestamptz not null default now()
+);
+create index if not exists watchers_due on watchers (next_at);
+
+-- What watchers told the user, for the Home brief.
+create table if not exists watch_alerts (
+  id bigint generated always as identity primary key,
+  user_id uuid not null references users on delete cascade,
+  title text not null,
+  message text not null,
+  at timestamptz not null default now()
+);
+create index if not exists watch_alerts_user on watch_alerts (user_id, at desc);
+
+-- Who an alert's mail came from, so the watcher can see a reply to it in Sent and stop bringing it up.
+alter table mail_alerts add column if not exists address text;
+alter table mail_alerts add column if not exists replied boolean not null default false;

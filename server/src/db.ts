@@ -27,7 +27,12 @@ export interface Settings {
   jobs: Record<"routing" | "brief" | "news" | "sensitive", "claude" | "openai" | "my_claude">;
   /** Senders and domains whose mail never reaches a model, unless the subject sounds critical. */
   mail_block: string[];
+  /** Personality: how much Duou jokes, and the user's own words on how he should be. */
+  humor: (typeof HUMOR)[number];
+  personality: string;
 }
+
+export const HUMOR = ["off", "light", "playful"] as const;
 
 export const BRAINS = ["claude_api", "claude_subscription", "openai"] as const;
 
@@ -48,6 +53,8 @@ export const DEFAULT_SETTINGS: Settings = {
   brain: "claude_api",
   jobs: { routing: "claude", brief: "claude", news: "claude", sensitive: "claude" },
   mail_block: [],
+  humor: "light",
+  personality: "",
 };
 
 let pool: postgres.Sql | undefined;
@@ -95,6 +102,10 @@ export interface Memory {
   secrets?: string[];
   /** Connected email accounts, as "label (address)". */
   mail?: string[];
+  /** Watchers and scheduled tasks, one line each with its id. */
+  watchers?: string[];
+  /** Followed news topics, with what the user said about each. */
+  news?: string[];
 }
 
 /** What goes into each turn's system message. Threads older than a month fade unless kept. */
@@ -160,6 +171,14 @@ export function mergeSettings(current: Settings, patch: Record<string, unknown>)
     }
     if (k === "mail_block") {
       if (Array.isArray(v)) out[k] = [...new Set(v.filter((x) => typeof x === "string").map((x: string) => x.trim().toLowerCase().replace(/^@/, "")).filter(Boolean))].slice(0, 300);
+      continue;
+    }
+    if (k === "humor") {
+      if (HUMOR.includes(v as never)) out[k] = v;
+      continue;
+    }
+    if (k === "personality") {
+      if (typeof v === "string") out[k] = v.trim().slice(0, 600);
       continue;
     }
     if (k === "brain") {

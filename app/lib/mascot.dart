@@ -112,7 +112,8 @@ class _MascotState extends State<Mascot> with TickerProviderStateMixin {
         tween: _FaceTween(end: _Face.of(widget.mood)),
         duration: const Duration(milliseconds: 320),
         curve: Curves.easeOutBack,
-        builder: (context, face, _) => AnimatedBuilder(
+        // Its own layer: blinking and bobbing repaint the dome only, not the chat drawn over it.
+        builder: (context, face, _) => RepaintBoundary(child: AnimatedBuilder(
           animation: Listenable.merge([_blink, _think, _bob]),
           builder: (context, _) => CustomPaint(
             size: Size.infinite,
@@ -126,7 +127,7 @@ class _MascotState extends State<Mascot> with TickerProviderStateMixin {
               shadow: widget.shadow,
             ),
           ),
-        ),
+        )),
       ),
     );
   }

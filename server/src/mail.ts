@@ -6,7 +6,7 @@ import { simpleParser } from "mailparser";
 import nodemailer from "nodemailer";
 import MailComposer from "nodemailer/lib/mail-composer/index.js";
 import { isOwner } from "./auth.ts";
-import { settings, sql } from "./db.ts";
+import { mergeSettings, settings, sql } from "./db.ts";
 import { notify } from "./push.ts";
 import { seal, slug, unseal } from "./secrets.ts";
 import { smallJson } from "./small.ts";
@@ -96,9 +96,23 @@ const CRITICAL = /secur|alert|suspicious|sign.?in|log.?in|password|verif|payment
 
 /** Newsletters, marketing and notifications label themselves in their headers; the user's muted senders count too. */
 export function isBulk(headers: string, from: string, muted: string[]): boolean {
-  const f = from.toLowerCase();
-  if (muted.some((m) => m && (f === m || f.endsWith(`@${m}`) || f.endsWith(`.${m}`)))) return true;
+  if (isMuted(from, muted)) return true;
   return /^(list-unsubscribe|list-id):/im.test(headers) || /^precedence:\s*(bulk|list|junk)/im.test(headers);
+}
+
+export function isMuted(from: string, muted: string[]) {
+  const f = from.toLowerCase();
+  return muted.some((m) => m && (f === m || f.endsWith(`@${m}`) || f.endsWith(`.${m}`)));
+}
+
+/** The email tool's mute: adds a sender or domain to Settings → Email's muted list. Returns what was muted. */
+export async function muteSender(userId: string, sender: string) {
+  const who = sender.trim().toLowerCase().replace(/^.*<([^>]+)>.*$/, "$1").replace(/^@/, "");
+  if (!/^([^\s@]+@)?[^\s@]+\.[^\s@]+$/.test(who)) throw new Error("sender must be a domain like example.com or an email address");
+  const s = await settings(userId);
+  const merged = mergeSettings(s, { mail_block: [...s.mail_block, who] });
+  await sql()`update users set settings = ${sql().json(merged as never)} where id = ${userId}`;
+  return who;
 }
 
 /** Bulk mail still gets through when its subject sounds like something the user mustn't miss. */
@@ -122,6 +136,7 @@ const TRIAGE = {
 };
 
 const TRIAGE_SYSTEM = `You sort new email for a busy person. For each one, important is true only if they need to act, reply or know soon: a real person writing to them, a deadline, a bill or payment problem, a security warning, a booking or delivery that needs them. Receipts, confirmations, notifications and promotions are not important unless something went wrong.
+muted: true means the user asked for no alerts from this sender. It got through only because the subject sounds urgent: important only if it's a real security or money problem for them (a sign-in they may not have made, a charge, a payment that failed), not account clean-up, expiring offers or reminders.
 why: under 16 words, what it is and what they'd do, like "Tomas asks if Friday 18:00 still works; needs a reply". Empty when not important.`;
 
 /** One pass over every account: new mail since last time, filtered, triaged, and the important ones notified. */
@@ -138,7 +153,7 @@ export async function pollMail(client: Anthropic) {
 
 async function checkAccount(client: Anthropic, a: Account, owner: boolean) {
   const muted = (await settings(a.user_id)).mail_block ?? [];
-  const kept: { uid: number; from: string; name: string; subject: string; snippet: string }[] = [];
+  const kept: { uid: number; from: string; name: string; subject: string; muted: boolean; snippet: string }[] = [];
   let last = Number(a.last_uid ?? 0);
   await withImap(a, async (c) => {
     const box = await c.mailboxOpen("INBOX", { readOnly: true });
@@ -148,13 +163,13 @@ async function checkAccount(client: Anthropic, a: Account, owner: boolean) {
       return;
     }
     if (box.uidNext - 1 <= last) return;
-    const fresh: { uid: number; from: string; name: string; subject: string }[] = [];
+    const fresh: { uid: number; from: string; name: string; subject: string; muted: boolean }[] = [];
     for await (const m of c.fetch(`${last + 1}:*`, { uid: true, envelope: true, headers: ["list-unsubscribe", "list-id", "precedence"] }, { uid: true })) {
       if (m.uid <= last) continue; // "n:*" always returns the newest message, even an old one
       const from = m.envelope?.from?.[0];
       const subject = m.envelope?.subject ?? "";
       if (isBulk(m.headers?.toString() ?? "", from?.address ?? "", muted) && !isCritical(subject)) continue;
-      fresh.push({ uid: m.uid, from: from?.address ?? "", name: from?.name || from?.address || "", subject });
+      fresh.push({ uid: m.uid, from: from?.address ?? "", name: from?.name || from?.address || "", subject, muted: isMuted(from?.address ?? "", muted) });
     }
     for (const f of fresh.slice(-20)) {
       const msg = await c.fetchOne(String(f.uid), { source: true }, { uid: true });
@@ -166,7 +181,7 @@ async function checkAccount(client: Anthropic, a: Account, owner: boolean) {
   if (kept.length) {
     const text = await smallJson(client, "sensitive", {
       system: TRIAGE_SYSTEM,
-      input: JSON.stringify(kept.map((k, i) => ({ i, from: `${k.name} <${k.from}>`, subject: k.subject, text: k.snippet }))),
+      input: JSON.stringify(kept.map((k, i) => ({ i, from: `${k.name} <${k.from}>`, subject: k.subject, ...(k.muted ? { muted: true } : {}), text: k.snippet }))),
       schema: TRIAGE,
       maxTokens: 1500,
       owner,
@@ -174,12 +189,41 @@ async function checkAccount(client: Anthropic, a: Account, owner: boolean) {
     for (const t of (JSON.parse(text) as { items: { i: number; important: boolean; why: string }[] }).items ?? []) {
       const k = kept[t.i];
       if (!k || !t.important) continue;
-      await sql()`insert into mail_alerts (account_id, user_id, uid, sender, subject, why)
-        values (${a.id}, ${a.user_id}, ${k.uid}, ${k.name}, ${k.subject}, ${t.why}) on conflict do nothing`;
+      await sql()`insert into mail_alerts (account_id, user_id, uid, sender, address, subject, why)
+        values (${a.id}, ${a.user_id}, ${k.uid}, ${k.name}, ${k.from.toLowerCase()}, ${k.subject}, ${t.why}) on conflict do nothing`;
       await notify(a.user_id, k.name, t.why || k.subject, { kind: "mail" });
     }
   }
   await sql()`update mail_accounts set last_uid = ${last} where id = ${a.id}`;
+  await checkReplies(a);
+}
+
+/**
+ * Alerts the user has answered since, from any device: the email is marked answered, or Sent holds mail to that
+ * sender from after it arrived. Those stop showing on Home.
+ */
+async function checkReplies(a: Account) {
+  const open = await sql()<{ uid: string; address: string; at: Date }[]>`select uid, address, at from mail_alerts
+    where account_id = ${a.id} and not replied and address is not null and at > now() - interval '2 days'`;
+  if (!open.length) return;
+  const replied = new Set<string>();
+  await withImap(a, async (c) => {
+    await c.mailboxOpen("INBOX", { readOnly: true });
+    for await (const m of c.fetch(open.map((o) => Number(o.uid)), { uid: true, flags: true }, { uid: true }))
+      if (m.flags?.has("\\Answered")) replied.add(String(m.uid));
+    // Gmail's web and phone apps don't always set Answered, so look in Sent too.
+    const sent = (await c.list()).find((b) => b.specialUse === "\\Sent")?.path;
+    if (!sent) return;
+    await c.mailboxOpen(sent, { readOnly: true });
+    for (const o of open.filter((o) => !replied.has(String(o.uid)))) {
+      const hits = (await c.search({ to: o.address, since: o.at }, { uid: true })) || [];
+      if (!hits.length) continue;
+      // SEARCH SINCE only knows dates: check the time, so an earlier mail that day doesn't count.
+      for await (const m of c.fetch(hits, { uid: true, envelope: true }, { uid: true }))
+        if (m.envelope?.date && new Date(m.envelope.date) >= o.at) replied.add(String(o.uid));
+    }
+  });
+  if (replied.size) await sql()`update mail_alerts set replied = true where account_id = ${a.id} and uid in ${sql()([...replied])}`;
 }
 
 export function startMailWatch(client: Anthropic, everyMs = 5 * 60_000) {
@@ -214,7 +258,7 @@ export async function searchMail(userId: string, input: Record<string, unknown>)
       const uids = ((await c.search(query, { uid: true })) || []).slice(-limit);
       if (!uids.length) return void out.push(`[${a.label}] nothing found`);
       for await (const m of c.fetch(uids, { uid: true, envelope: true, flags: true }, { uid: true }))
-        out.push(`[${a.label}] uid ${m.uid} · ${m.envelope?.date ? new Date(m.envelope.date).toISOString().slice(0, 16) : ""} · ${who(m.envelope?.from)} · ${m.envelope?.subject ?? ""}${m.flags?.has("\\Seen") ? "" : " · unread"}`);
+        out.push(`[${a.label}] uid ${m.uid} · ${m.envelope?.date ? new Date(m.envelope.date).toISOString().slice(0, 16) : ""} · ${who(m.envelope?.from)} · ${m.envelope?.subject ?? ""}${m.flags?.has("\\Seen") ? "" : " · unread"}${m.flags?.has("\\Answered") ? " · replied" : ""}`);
     });
   }
   return out.join("\n");
