@@ -1,7 +1,9 @@
 import 'package:duou/ai/api.dart';
 import 'package:duou/ai/blocks.dart';
 import 'package:duou/main.dart';
+import 'package:duou/components.dart';
 import 'package:duou/state.dart';
+import 'package:duou/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -14,6 +16,14 @@ Future<void> pumpFor(WidgetTester t, int ms) async {
 }
 
 void main() {
+  test('only known commands at the start are picked out', () {
+    const style = TextStyle();
+    expect(commandSpan('/temp what time is it', style, C.cobalt)!.children!.first.toPlainText(), '/temp');
+    expect(commandSpan('  /TEMP', style, C.cobalt), isNotNull);
+    expect(commandSpan('/tempo x', style, C.cobalt), isNull);
+    expect(commandSpan('say /temp', style, C.cobalt), isNull);
+  });
+
   test('server answers parse into blocks, skipping junk', () {
     final e = parseEvent({
       'type': 'answer',

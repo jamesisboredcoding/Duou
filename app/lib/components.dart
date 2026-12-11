@@ -840,3 +840,24 @@ class Composer extends StatelessWidget {
         ),
       ]);
 }
+
+/// Chat commands, read at the start of a message (the server reads them the same way).
+const commands = {'/temp'};
+final _command = RegExp(r'^\s*/\w+(?=\s|$)');
+
+/// A message with its leading command, if it has one, picked out in [color] and bolder.
+TextSpan? commandSpan(String text, TextStyle style, Color color) {
+  final m = _command.firstMatch(text);
+  if (m == null || !commands.contains(m[0]!.trim().toLowerCase())) return null;
+  return TextSpan(style: style, children: [
+    TextSpan(text: m[0], style: TextStyle(color: color, fontWeight: FontWeight.w700)),
+    TextSpan(text: text.substring(m.end)),
+  ]);
+}
+
+/// The composer's text: a command shows as one while it's typed.
+class CommandController extends TextEditingController {
+  @override
+  TextSpan buildTextSpan({required BuildContext context, TextStyle? style, required bool withComposing}) =>
+      commandSpan(text, style ?? const TextStyle(), C.cobalt) ?? super.buildTextSpan(context: context, style: style, withComposing: withComposing);
+}

@@ -154,7 +154,7 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen> {
   final _pending = <Picked>[];
-  final _input = TextEditingController();
+  final _input = CommandController();
   final _focus = FocusNode();
   final _scroll = ScrollController();
   late final ChatSession _s;
@@ -415,9 +415,9 @@ class _ChatScreenState extends State<ChatScreen> {
                   bottomRight: Radius.circular(6),
                 ),
               ),
-              child: Text(
-                t.prompt,
-                style: body(16, weight: FontWeight.w500, color: Colors.white),
+              child: Text.rich(
+                commandSpan(t.prompt, body(16, weight: FontWeight.w500, color: Colors.white), C.yellow) ??
+                    TextSpan(text: t.prompt, style: body(16, weight: FontWeight.w500, color: Colors.white)),
               ),
             ),
           ),
