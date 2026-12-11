@@ -4,6 +4,7 @@ import 'ai/api.dart';
 import 'desktop/computer_use.dart';
 import 'desktop/home.dart';
 import 'desktop/sign_in.dart';
+import 'desktop/splash.dart';
 import 'state.dart';
 import 'theme.dart';
 
@@ -27,7 +28,7 @@ Future<void> main() async {
         debugShowCheckedModeBanner: false,
         theme: duouTheme(),
         navigatorKey: navigator,
-        home: signedIn ? const DesktopHome() : const DesktopSignIn(),
+        home: DesktopSplash(next: signedIn ? const DesktopHome() : const DesktopSignIn()),
         builder: (context, child) => ComputerUseSign(child: child!),
       ),
     ),

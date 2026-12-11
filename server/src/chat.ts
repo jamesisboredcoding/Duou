@@ -10,7 +10,8 @@ import { bash, readImage, stopCommands } from "./sandbox.ts";
 import { smallJson } from "./small.ts";
 import { draftMail, listAccounts, muteSender, previewSend, readMail, searchMail, sendMail } from "./mail.ts";
 import { watcherLines, watchTool } from "./watch.ts";
-import { secretsVault, slug } from "./secrets.ts";
+import { secretFields, secretsVault, slug } from "./secrets.ts";
+import { logIn } from "./login.ts";
 import { fill, locationVault, mergeVaults, scrub, type Vault } from "./vault.ts";
 
 import { computerAgent, computerTool, describe, devicesTool, parseDevice, pcBash, releaseComputers, startComputer, whereText, type Device } from "./link.ts";
@@ -47,6 +48,9 @@ const busy = new Set<string>();
 const stopped = new Set<string>();
 
 /** The user closed the chat mid-turn: end it, kill what it's running, and turn down what it's waiting on. */
+/** Whether a turn is still running in this chat, like after the phone locked mid-turn. Cleared only once the turn is saved. */
+export const isBusy = (chatId: string) => busy.has(chatId);
+
 export async function stopTurn(userId: string, chatId: string) {
   if (!busy.has(chatId)) return false;
   stopped.add(chatId);
@@ -330,24 +334,27 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
     failed = true; // keep the chat as it was before this message, so the next one starts clean
     throw e;
   } finally {
-    busy.delete(chat.id);
-    releaseComputers(chat.id);
-    const wasStopped = stopped.delete(chat.id);
-    // Logged even when the turn failed: the calls that ran were still paid for.
-    recordSpend(user.id, viaCli ? "claude_subscription" : gpt ? "openai" : "claude_api", "chat", viaCli ? cliCents : chat.cost - costBefore);
-    if (!failed) {
-      await (history
-        ? sql()`update chats set messages = ${sql().json(history as never)}, cost_cents = ${chat.cost}, updated_at = now() where id = ${chat.id}`
-        : sql()`update chats set cli_session = ${chat.session}, updated_at = now() where id = ${chat.id}`
-      ).catch((e) => console.warn(`[${chat.id}] couldn't save the conversation`, e));
+    try {
+      releaseComputers(chat.id);
+      const wasStopped = stopped.delete(chat.id);
+      // Logged even when the turn failed: the calls that ran were still paid for.
+      recordSpend(user.id, viaCli ? "claude_subscription" : gpt ? "openai" : "claude_api", "chat", viaCli ? cliCents : chat.cost - costBefore);
+      if (!failed) {
+        await (history
+          ? sql()`update chats set messages = ${sql().json(history as never)}, cost_cents = ${chat.cost}, updated_at = now() where id = ${chat.id}`
+          : sql()`update chats set cli_session = ${chat.session}, updated_at = now() where id = ${chat.id}`
+        ).catch((e) => console.warn(`[${chat.id}] couldn't save the conversation`, e));
+      }
+      const answer = out.answer;
+      const final = wasStopped ? null : answer ?? (out.text.trim() ? { headline: out.text.trim(), done: "Finished", mood: "neutral", blocks: [] } : null);
+      if (final && !failed) send({ type: "answer", ...final });
+      send({ type: "done" });
+      if (!chat.temp) await saveTurn(user, chat.id, req.message, final, steps, prefs).catch((e) => console.warn(`[${chat.id}] save failed`, e));
+      console.log(`[${chat.id.slice(0, 8)}] ${viaCli ? "claude code" : chat.model}, ${steps.length} steps, chat total ${chat.cost.toFixed(1)}¢${wasStopped ? ", stopped" : ""}`);
+      if (wasStopped) return ""; // nothing to tell the user: they stopped it
+    } finally {
+      busy.delete(chat.id);
     }
-    const answer = out.answer;
-    const final = wasStopped ? null : answer ?? (out.text.trim() ? { headline: out.text.trim(), done: "Finished", mood: "neutral", blocks: [] } : null);
-    if (final && !failed) send({ type: "answer", ...final });
-    send({ type: "done" });
-    if (!chat.temp) await saveTurn(user, chat.id, req.message, final, steps, prefs).catch((e) => console.warn(`[${chat.id}] save failed`, e));
-    console.log(`[${chat.id.slice(0, 8)}] ${viaCli ? "claude code" : chat.model}, ${steps.length} steps, chat total ${chat.cost.toFixed(1)}¢${wasStopped ? ", stopped" : ""}`);
-    if (wasStopped) return ""; // nothing to tell the user: they stopped it
   }
   return typeof out.answer?.["headline"] === "string" ? (out.answer["headline"] as string) : out.text.trim();
 }
@@ -449,6 +456,19 @@ async function runTool(
       }
       case "devices":
         return devicesTool(user.id);
+      case "log_in": {
+        const label = str(input.login).trim();
+        const login = (await secretFields(user.id, "passwords", label)) ?? (await secretFields(user.id, "passwords", slug(label)));
+        if (!login) return { text: `No saved login called ${label}.`, error: true };
+        step(`Logging in to ${clip(login.site ?? label, 40)}`);
+        return await logIn(user.id, login, {
+          url: str(input.url),
+          state: str(input.state),
+          username_selector: str(input.username_selector) || undefined,
+          password_selector: str(input.password_selector) || undefined,
+          submit_selector: str(input.submit_selector) || undefined,
+        });
+      }
       case "use_computer": {
         const task = str(input.task).trim();
         if (!task) return { text: "task is required", error: true };
@@ -580,9 +600,15 @@ export async function isComplex(client: Anthropic, message: string, owner = fals
   }
 }
 
-/** The vault with every saved card taken out, except the ones pay approved. */
+/** The vault tools may fill from: saved cards only once pay approved them, and login passwords never (log_in types those). */
 export const withCards = (vault: Vault, paid: Set<string>): Vault => ({
-  values: new Map([...vault.values].filter(([k]) => !k.startsWith("billing.") || paid.has(k.split(".")[1]!))),
+  values: new Map(
+    [...vault.values].filter(([k]) => {
+      const [kind, label, field] = k.split(".");
+      if (kind === "billing") return paid.has(label!);
+      return kind !== "passwords" || field === "site" || field === "username";
+    }),
+  ),
   near: vault.near,
 });
 
@@ -715,7 +741,7 @@ export function contextText(ctx: PhoneContext = {}, mem: Memory = { facts: [], t
   if (mem.secrets?.length)
     lines.push(
       "",
-      "The user's saved secrets, kept from you. Write the placeholder in a tool call and the real value is filled in; tool results show the placeholder again. Billing ones stay empty until the pay tool approves that purchase. Never put them in know-how as values (placeholders are fine), and never ask the user to type a secret in chat that is saved here:",
+      "The user's saved secrets, kept from you. Write the placeholder in a tool call and the real value is filled in; tool results show the placeholder again. Billing ones stay empty until the pay tool approves that purchase. Login passwords are never filled in anywhere: log in with the log_in tool, which types them on the login's own website only. Never put them in know-how as values (placeholders are fine), and never ask the user to type a secret in chat that is saved here:",
       ...mem.secrets.map((k) => `- &${k}&`),
     );
   if (mem.watchers?.length) lines.push("", "Your watchers and scheduled tasks (change or stop them with the watch tool and the id):", ...mem.watchers.map((w) => `- ${w}`));

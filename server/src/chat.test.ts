@@ -95,6 +95,12 @@ test("paying asks above the limit and outside euros, even when allowed", () => {
 
 test("saved cards fill in only after pay approves them", () => {
   const v = makeVault({ billing: { visa: { number: "4111" }, visa2: { number: "5555" } }, passwords: { tamo: { password: "pw" } } });
-  assert.equal(fill("&billing.visa.number& &passwords.tamo.password&", withCards(v, new Set())), "&billing.visa.number& pw");
+  assert.equal(fill("&billing.visa.number& &passwords.tamo.password&", withCards(v, new Set())), "&billing.visa.number& &passwords.tamo.password&");
   assert.equal(fill("&billing.visa.number& &billing.visa2.number&", withCards(v, new Set(["visa"]))), "4111 &billing.visa2.number&");
+});
+
+test("login passwords never fill in a tool; the username and website do", () => {
+  const v = makeVault({ passwords: { tamo: { site: "tamo.lt", username: "me", password: "pw", pin: "1234" } } });
+  const t = "&passwords.tamo.site& &passwords.tamo.username& &passwords.tamo.password& &passwords.tamo.pin&";
+  assert.equal(fill(t, withCards(v, new Set(["tamo"]))), "tamo.lt me &passwords.tamo.password& &passwords.tamo.pin&");
 });

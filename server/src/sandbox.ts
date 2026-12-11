@@ -9,13 +9,22 @@ const made = new Set<string>();
 /** One Linux user per account, named from its id. */
 export const linuxUser = (userId: string) => `u${userId.replace(/[^0-9a-f]/gi, "").slice(0, 30)}`;
 
-function docker(args: string[], timeoutMs: number) {
+function docker(args: string[], timeoutMs: number, input?: string) {
   return new Promise<{ code: number; out: string }>((resolve) => {
-    execFile("docker", args, { timeout: timeoutMs, maxBuffer: 20_000_000 }, (err, stdout, stderr) => {
+    const child = execFile("docker", args, { timeout: timeoutMs, maxBuffer: 20_000_000 }, (err, stdout, stderr) => {
       const code = err ? (typeof err.code === "number" ? err.code : 1) : 0;
       resolve({ code, out: stdout + (stderr ? `${stdout ? "\n" : ""}${stderr}` : "") });
     });
+    child.stdin?.end(input ?? "");
   });
+}
+
+/** Runs a program in the sandbox with input on stdin: as root (user null), out of reach of every account's processes, or as this account. */
+export async function sandboxRun(userId: string | null, argv: string[], input: string, timeoutSec: number) {
+  const as = userId ? linuxUser(userId) : null;
+  if (as) await ensureUser(as);
+  const who = as ? ["-u", as, "-w", `/home/${as}`] : [];
+  return docker(["exec", "-i", ...who, CONTAINER, ...argv], timeoutSec * 1000, input);
 }
 
 async function ensureUser(name: string) {

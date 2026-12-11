@@ -71,6 +71,12 @@ export async function saveSecret(userId: string, kind: Kind, label: string, fiel
     on conflict (user_id, kind, label) do update set data = excluded.data, updated_at = now()`;
 }
 
+/** One entry's fields, for the server's own use (log_in), never for a model. */
+export async function secretFields(userId: string, kind: Kind, label: string) {
+  const [r] = await sql()<{ data: string }[]>`select data from secrets where user_id = ${userId} and kind = ${kind} and label = ${label}`;
+  return r ? (JSON.parse(unseal(r.data)) as Record<string, string>) : null;
+}
+
 export async function deleteSecret(userId: string, kind: Kind, label: string) {
   await sql()`delete from secrets where user_id = ${userId} and kind = ${kind} and label = ${label}`;
 }

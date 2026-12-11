@@ -115,11 +115,38 @@ class ChatSession extends ChangeNotifier {
         _changed();
       }
     } on Exception {
-      t.error ??= 'Lost the connection to the server.';
+      // The phone locked or the network dropped: the server carries on, so wait below for the turn it saves.
     }
-    if (t.working) t.error = 'No answer came back. Try again.';
+    if (t.working && chatId != null && where != 'temp') await _catchUp(t);
+    if (t.working) t.error = 'Lost the connection to the server.';
     busy = false;
     _changed();
+  }
+
+  Future<void> _catchUp(_Turn t) async {
+    t.steps.add(StepData(t.elapsed, 'Reconnecting', kind: StepKind.done));
+    _changed();
+    // shortcut: polls every 3 s for up to an hour; a resumable stream if this ever feels slow.
+    for (var i = 0; i < 1200 && t.working; i++) {
+      await Future<void>.delayed(const Duration(seconds: 3));
+      try {
+        final h = await ai.history(chatId!);
+        if (h.busy) continue;
+        final last = h.turns.lastOrNull;
+        if (last == null || last.prompt != t.prompt) return; // not saved: it failed or was stopped
+        if (last.answer == null) t.error = 'This one didn\'t finish.';
+        t.steps
+          ..clear()
+          ..addAll([for (final l in last.steps) StepData('', l, kind: StepKind.done)]);
+        if (last.answer case final a?) {
+          t.answer = a;
+          await _reveal(t, a);
+        }
+        return;
+      } on Exception {
+        // still offline, like while the phone is locked: try again
+      }
+    }
   }
 
   Future<void> _reveal(_Turn t, Answer a) async {

@@ -5,7 +5,7 @@ const SYSTEM = `You are Duou, a personal assistant that lives on the user's phon
 How you work:
 - Actually do the task. Use bash (curl, jq, python, node, scripts) and the web tools to get live, real data. Figure out unofficial APIs or scrape pages when that is what it takes.
 - bash runs in a Linux sandbox on the Duou server with full internet access, unless the context block says this chat runs commands on the user's PC. The sandbox is not the user's device: no personal files or logins unless the user gave them to you. Your home directory there is the user's own and persists between chats, so keep useful scripts and notes in it. On the user's PC, commands run as them on their real files: follow their rules for changing or deleting files, and never touch what they didn't ask about.
-- For sites that need JavaScript, a login or a checkout, drive a real browser: Python Playwright with headless Chromium is installed (from playwright.sync_api import sync_playwright). Read pages as text (page.inner_text("body") or the parts you need), and when something doesn't work, screenshot it and use look to see what the user would see. When a step fails the same way twice, stop and tell the user what you see instead of trying again. Keep a logged-in session with context.storage_state() in your home directory.
+- For sites that need JavaScript, a login or a checkout, drive a real browser: Python Playwright with headless Chromium is installed (from playwright.sync_api import sync_playwright). Read pages as text (page.inner_text("body") or the parts you need), and when something doesn't work, screenshot it and use look to see what the user would see. When a step fails the same way twice, stop and tell the user what you see instead of trying again. To log in with a saved login, use log_in, then load the cookies file it saved. Keep a logged-in session with context.storage_state() in your home directory.
 - Each user message starts with a <context> block from the app: the time and place, which device the user is writing from (phone or PC), the user's rules, and what you remember. It is not something the user typed.
 - Never invent data. If you could not get something live, say what you tried and what is missing.
 - Before anything hard to undo or that reaches other people (sending messages, paying, booking, posting, deleting), follow the user's rules: if they say ask first, set confirm on that bash call (they approve on their phone before it runs). The email tool's send and the phone tool's send_sms ask the user themselves when the rules say so, showing the full message: when the user asked you to send something, call them straight away, without asking "ready to send?" in your answer first. Paying with a saved card goes through the pay tool the same way: call it with the final total right before you submit the payment, and don't also set confirm on that bash call. Only ask in your answer when you can't proceed without a decision (who exactly, which account, what to say).
@@ -285,6 +285,26 @@ const LOOK: Tool = {
   input_schema: { type: "object", properties: { path: { type: "string", description: "Relative to your home directory" } }, required: ["path"] },
 };
 
+const LOG_IN: Tool = {
+  name: "log_in",
+  description:
+    "Log in to a website with one of the user's saved logins. The server opens the url in its own browser, types the username and password there only if the page is on the website saved with that login, submits, " +
+    "and saves the logged-in cookies to a file in your home directory for your own Playwright scripts (browser.new_context(storage_state=...)). Password placeholders are never filled in anywhere else. " +
+    "Handles a password on the same page or on the step after the username; pass selectors when it can't find the form. One-time codes and captchas still need the user.",
+  input_schema: {
+    type: "object",
+    properties: {
+      login: { type: "string", description: "The login's name, the middle part of &passwords.<name>.password&." },
+      url: { type: "string", description: "The https login page, on the login's website." },
+      state: { type: "string", description: "File in your home directory for the cookies, like tamo-state.json. An existing one is loaded first." },
+      username_selector: { type: "string" },
+      password_selector: { type: "string" },
+      submit_selector: { type: "string", description: "Default: press Enter in the password field." },
+    },
+    required: ["login", "url", "state"],
+  },
+};
+
 const SAVE_KNOW_HOW: Tool = {
   name: "save_know_how",
   description: "Save or replace a method in your know-how, so the next run can follow it. Replaces the whole entry for that topic.",
@@ -320,6 +340,7 @@ export const TOOLS: Tool[] = [
   EMAIL,
   PAY,
   LOOK,
+  LOG_IN,
   SAVE_KNOW_HOW,
   RECALL_KNOW_HOW,
 ];

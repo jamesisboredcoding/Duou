@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { brief } from "./brief.ts";
-import { decide, Forbidden, phoneDone, runTurn, stopTurn, waiting, type TurnRequest } from "./chat.ts";
+import { decide, Forbidden, isBusy, phoneDone, runTurn, stopTurn, waiting, type TurnRequest } from "./chat.ts";
 import { checkPassword, checkSignup, failed, hashPassword, hashToken, lockedOut, newToken } from "./auth.ts";
 import { authorize, mergeSettings, migrate, ownerJobs, ownsChat, settings, sql, type User } from "./db.ts";
 import { addAccount, deleteAccount, listAccounts, startMailWatch } from "./mail.ts";
@@ -301,7 +301,7 @@ const route = async (req: IncomingMessage, res: ServerResponse) => {
       sql()`select prompt, answer, steps, created_at from turns where chat_id = ${chatPath[1]!} order by id`,
       sql()<{ where: string }[]>`select "where" from chats where id = ${chatPath[1]!}`,
     ]);
-    return json(res, 200, { turns, where: chat?.where ?? "cloud" });
+    return json(res, 200, { turns, where: chat?.where ?? "cloud", busy: isBusy(chatPath[1]!) });
   }
 
   if (method === "POST" && url.pathname === "/chat/stop") {

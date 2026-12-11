@@ -249,10 +249,10 @@ class DuouApi {
       _call('POST', '/phone', {'chat_id': chatId, 'id': id, 'ok': ok, 'text': text});
 
 
-  /// A thread's turns, and where its commands run (cloud or pc).
-  Future<({List<PastTurn> turns, String where})> history(String chatId) async {
+  /// A thread's turns, where its commands run (cloud or pc), and whether a turn is still running there.
+  Future<({List<PastTurn> turns, String where, bool busy})> history(String chatId) async {
     final r = await _call('GET', '/chats/$chatId');
-    return (where: _s(r['where']).isEmpty ? 'cloud' : _s(r['where']), turns: [
+    return (where: _s(r['where']).isEmpty ? 'cloud' : _s(r['where']), busy: r['busy'] == true, turns: [
       for (final t in (r['turns'] as List).cast<Map<String, dynamic>>())
         (
           prompt: _s(t['prompt']),

@@ -84,12 +84,12 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
                     top: 418 * y,
                     child: Transform.rotate(
                         angle: 12 * pi / 180 * (0.5 - 0.5 * cos(a * 2)),
-                        child: Transform.scale(scale: pop, child: const _Star(46, C.yellow))),
+                        child: Transform.scale(scale: pop, child: const Star(46, C.yellow))),
                   ),
                   Positioned(
                     left: 64 * x,
                     top: 150 * y,
-                    child: Opacity(opacity: 0.55 - 0.35 * cos(a * 2), child: const _Star(20, Colors.white)),
+                    child: Opacity(opacity: 0.55 - 0.35 * cos(a * 2), child: const Star(20, Colors.white)),
                   ),
                 ]);
               },
@@ -107,8 +107,8 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
 }
 
 /// A four-pointed sparkle.
-class _Star extends StatelessWidget {
-  const _Star(this.size, this.color);
+class Star extends StatelessWidget {
+  const Star(this.size, this.color, {super.key});
   final double size;
   final Color color;
 
