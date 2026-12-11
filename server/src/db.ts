@@ -21,6 +21,8 @@ export interface Settings {
   morning_brief: string | null; // "07:30", or null for off
   /** What runs the chats. claude_subscription is the owner's own Claude login through Claude Code. */
   brain: (typeof BRAINS)[number];
+  /** What drives the computer when Duou uses the user's PC: it sees their screen, so it's their pick. */
+  computer: "claude" | "openai";
   /** Owner only, for the whole server: who does the small background jobs. */
   /** sensitive: whatever reads email and other private content, in chats and in the inbox watcher. */
   /** my_claude runs the owner's own jobs on their subscription; everyone else's go to the Claude API. */
@@ -46,11 +48,13 @@ export const DEFAULT_SETTINGS: Settings = {
     "Pay or book things": "ask_first",
     "Post publicly": "never",
     "Change or delete my files": "ask_first",
+    "Use my computer": "ask_first",
   },
   quiet_from: "22:00",
   quiet_to: "07:00",
   morning_brief: "07:30",
   brain: "claude_api",
+  computer: "claude",
   jobs: { routing: "claude", brief: "claude", news: "claude", sensitive: "claude" },
   mail_block: [],
   humor: "light",
@@ -179,6 +183,10 @@ export function mergeSettings(current: Settings, patch: Record<string, unknown>)
     }
     if (k === "personality") {
       if (typeof v === "string") out[k] = v.trim().slice(0, 600);
+      continue;
+    }
+    if (k === "computer") {
+      if (v === "claude" || v === "openai") out[k] = v;
       continue;
     }
     if (k === "brain") {

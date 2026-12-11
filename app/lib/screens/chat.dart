@@ -69,7 +69,8 @@ class ChatSession extends ChangeNotifier {
 
   final turns = <_Turn>[];
   String? chatId;
-  String? where = 'cloud'; // the PC app will add 'pc' when it's connected
+  /// Where this thread's commands run: cloud or pc (temp for a /temp chat). Tapping the pill switches it.
+  String? where = 'cloud';
   bool busy = false;
 
   /// On screen: beeps only play then.
@@ -92,7 +93,7 @@ class ChatSession extends ChangeNotifier {
     turns.add(t);
     _changed();
     try {
-      await for (final e in ai.chat(prompt, chatId: chatId, attachments: t.attachments)) {
+      await for (final e in ai.chat(prompt, chatId: chatId, attachments: t.attachments, where: where == 'pc' || where == 'cloud' ? where : null)) {
         switch (e) {
           case ChatStarted(chatId: final id, where: final w):
             chatId = id ?? chatId;
@@ -188,7 +189,10 @@ class _ChatScreenState extends State<ChatScreen> {
       _loading = true;
       ai.history(id).whenComplete(() => mounted ? setState(() => _loading = false) : null).then((past) {
         if (!mounted) return;
-        setState(() => _turns.insertAll(0, past.map(_Turn.past))); // before a prompt sent meanwhile
+        setState(() {
+          _turns.insertAll(0, past.turns.map(_Turn.past)); // before a prompt sent meanwhile
+          _s.where = past.where;
+        });
         WidgetsBinding.instance.addPostFrameCallback((_) => _scroll.hasClients ? _scroll.jumpTo(_scroll.position.maxScrollExtent) : null);
       }, onError: (Object e) => mounted ? toast(context, '$e') : null);
     }
@@ -226,6 +230,12 @@ class _ChatScreenState extends State<ChatScreen> {
       _scrollToLatest();
     }
   });
+
+  /// Switches where this thread's commands run; the next message carries it to the server.
+  void _switchWhere() {
+    setState(() => _s.where = _s.where == 'pc' ? 'cloud' : 'pc');
+    toast(context, _s.where == 'pc' ? 'Commands here now run on your PC, from its home folder.' : 'Commands here now run in the cloud sandbox.');
+  }
 
   Future<void> _send([String? text]) async {
     final prompt = (text ?? _input.text).trim();
@@ -317,7 +327,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     child: Row(
                       children: [
                         if (!widget.embedded) Text('duou', style: display(28, color: Colors.white)),
-                        if (_s.where case final where?) ...[const SizedBox(width: 10), _WherePill(where)],
+                        if (_s.where case final where?) ...[const SizedBox(width: 10), _WherePill(where, onTap: where == 'temp' ? null : _switchWhere)],
                         const Spacer(),
                         if (!widget.embedded) ...[
                         _RoundButton(Icons.history_rounded, () {
@@ -503,8 +513,9 @@ class _ChatScreenState extends State<ChatScreen> {
 }
 
 class _WherePill extends StatelessWidget {
-  const _WherePill(this.where);
+  const _WherePill(this.where, {this.onTap});
   final String where;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -514,7 +525,7 @@ class _WherePill extends StatelessWidget {
       'temp' => (Icons.timer_outlined, 'Temporary'),
       _ => (Icons.cloud_off_outlined, 'Offline'),
     };
-    return Container(
+    final pill = Container(
       padding: const EdgeInsets.fromLTRB(8, 4, 10, 4),
       decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(12)),
       child: Row(
@@ -526,8 +537,14 @@ class _WherePill extends StatelessWidget {
             label,
             style: body(12, weight: FontWeight.w700, color: Colors.white),
           ),
+          if (onTap != null) ...[const SizedBox(width: 2), const Icon(Icons.swap_horiz_rounded, size: 14, color: Colors.white)],
         ],
       ),
+    );
+    if (onTap == null) return pill;
+    return Tooltip(
+      message: where == 'pc' ? 'Commands run on your PC. Tap to run them in the cloud' : 'Commands run in the cloud. Tap to run them on your PC',
+      child: MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(onTap: onTap, child: pill)),
     );
   }
 }

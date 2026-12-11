@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:geolocator/geolocator.dart';
 
+import '../desktop/remote.dart';
 import 'blocks.dart';
 
 /// What happens during one turn, from the server or the fake brain.
@@ -112,6 +115,7 @@ class DuouApi {
   /// Reads a saved sign-in from the phone's keystore.
   Future<bool> restore() async {
     _token = await _store.read(key: 'token');
+    if (_token != null) unawaited(_link());
     return signedIn.value = _token != null;
   }
 
@@ -120,6 +124,7 @@ class DuouApi {
     _token = '${r['token']}';
     await _store.write(key: 'token', value: _token);
     signedIn.value = true;
+    unawaited(_link());
   }
 
   /// This phone's push token, so signing out also stops that account's notifications here.
@@ -171,7 +176,8 @@ class DuouApi {
     return json as Map<String, dynamic>;
   }
 
-  Stream<AiEvent> chat(String message, {String? chatId, List<Picked> attachments = const []}) async* {
+  /// [where]: run this thread's commands in the cloud sandbox or on the user's PC.
+  Stream<AiEvent> chat(String message, {String? chatId, List<Picked> attachments = const [], String? where}) async* {
     final HttpClientResponse res;
     try {
       res = await _send('POST', '/chat', {
@@ -179,6 +185,7 @@ class DuouApi {
         'message': message,
         'attachments': [for (final a in attachments) {'name': a.name, 'media_type': a.mime, 'data': base64Encode(a.bytes)}],
         'context': await _context(),
+        'where': ?where,
       });
     } on IOException {
       _failed();
@@ -242,16 +249,17 @@ class DuouApi {
       _call('POST', '/phone', {'chat_id': chatId, 'id': id, 'ok': ok, 'text': text});
 
 
-  Future<List<PastTurn>> history(String chatId) async {
+  /// A thread's turns, and where its commands run (cloud or pc).
+  Future<({List<PastTurn> turns, String where})> history(String chatId) async {
     final r = await _call('GET', '/chats/$chatId');
-    return [
+    return (where: _s(r['where']).isEmpty ? 'cloud' : _s(r['where']), turns: [
       for (final t in (r['turns'] as List).cast<Map<String, dynamic>>())
         (
           prompt: _s(t['prompt']),
           answer: t['answer'] is Map<String, dynamic> ? answerFromJson(t['answer'] as Map<String, dynamic>) : null,
           steps: [for (final s in (t['steps'] as List? ?? const [])) '$s'],
         ),
-    ];
+    ]);
   }
 
   Future<HomeData> home() async {
@@ -285,7 +293,163 @@ class DuouApi {
       'now': '${now.toIso8601String().split('.').first}$sign$hh:$mm',
       'timezone': now.timeZoneName,
       if (pos != null) 'location': {'lat': pos.latitude, 'lon': pos.longitude, 'accuracy_m': pos.accuracy.round()},
+      'device': await deviceInfo(),
     };
+  }
+
+  Map<String, Object?>? _device;
+
+  /// Which device this is, for Duou's context and its list of online devices.
+  Future<Map<String, Object?>> deviceInfo() async => _device ??= {
+        'kind': isPhone ? 'phone' : 'pc',
+        'os': Platform.operatingSystem,
+        // Linux's is the kernel build; the distro says more.
+        if (!Platform.isLinux) 'os_version': Platform.operatingSystemVersion,
+        if (Platform.isLinux) 'distro': await _distro(),
+        if (!isPhone) 'name': Platform.localHostname,
+      };
+
+  static bool get isPhone => Platform.isAndroid || Platform.isIOS;
+
+  static Future<String?> _distro() async {
+    try {
+      final line = (await File('/etc/os-release').readAsLines()).firstWhere((l) => l.startsWith('PRETTY_NAME='));
+      return line.substring(12).replaceAll('"', '');
+    } on Object {
+      return null;
+    }
+  }
+
+  // ---------- The link: Duou reaching this app from any chat ----------
+
+  /// This app's id among the user's online devices, while linked.
+  String? linkSession;
+
+  /// True while Duou is using this computer. The PC app shows it, big.
+  final computerUse = ValueNotifier(false);
+  bool _linking = false;
+
+  /// Keeps GET /link open while signed in, reconnecting with backoff.
+  Future<void> _link() async {
+    if (_linking) return;
+    _linking = true;
+    var wait = 2;
+    while (signedIn.value || _token != null) {
+      try {
+        final res = await _send('GET', '/link?device=${Uri.encodeQueryComponent(jsonEncode(await deviceInfo()))}');
+        if (res.statusCode == 401) {
+          await res.drain<void>();
+          await _forget();
+          break;
+        }
+        if (res.statusCode != 200) {
+          await res.drain<void>();
+          throw ApiError('Server said ${res.statusCode}');
+        }
+        wait = 2;
+        // Pings every 25 s come through as lines too, so a sign-out ends this soon.
+        await for (final line in res.transform(utf8.decoder).transform(const LineSplitter())) {
+          if (_token == null) break;
+          if (line.startsWith('data: ')) _onLink(jsonDecode(line.substring(6)) as Map<String, dynamic>);
+        }
+      } on Exception {
+        // Offline or the server restarted: try again.
+      }
+      linkSession = null;
+      computerUse.value = false; // without the link Duou can't act here, so the sign goes too
+      await _remote?.stop();
+      if (_token == null) break;
+      await Future<void>.delayed(Duration(seconds: wait));
+      wait = min(wait * 2, 60);
+    }
+    _linking = false;
+  }
+
+  void _onLink(Map<String, dynamic> e) {
+    if (e['type'] == 'hello') linkSession = e['session'] as String?;
+    if (e['type'] == 'command') unawaited(_command(e));
+  }
+
+  Remote? _remote;
+
+  Future<void> _command(Map<String, dynamic> e) async {
+    var ok = true;
+    String text;
+    String? jpeg;
+    try {
+      switch (e['action']) {
+        case 'start_computer_use' when !isPhone && Platform.isLinux:
+          final r = _remote ??= Remote(await _store.read(key: 'remote_token'), onClosed: () => stopComputerUse().ignore());
+          await r.start();
+          if (r.restoreToken case final t?) await _store.write(key: 'remote_token', value: t);
+          computerUse.value = true;
+          final (w, h) = r.shotSize;
+          jpeg = await r.screenshot();
+          text = 'Started. Screenshots are $w x $h pixels; this is the screen now.';
+        case 'computer' when computerUse.value && _remote != null:
+          (text, jpeg) = await _act(_remote!, e);
+        case 'bash' when !isPhone && !Platform.isWindows:
+          text = await _bash('${e['command']}', (e['timeout'] as num?)?.toInt() ?? 120);
+        case 'stop_computer_use':
+          computerUse.value = false;
+          await _remote?.stop();
+          text = 'Handed back.';
+        default:
+          (ok, text) = (false, isPhone || !Platform.isLinux ? 'This device can\'t do that yet.' : 'Computer use isn\'t on: start it first.');
+      }
+    } on Exception catch (x) {
+      (ok, text) = (false, '$x');
+    }
+    _call('POST', '/link/result', {'id': e['id'], 'ok': ok, 'text': text, 'jpeg': ?jpeg}).ignore();
+  }
+
+  /// A command Duou runs on this PC, as the user, from their home folder: "exit N" and what it printed.
+  static Future<String> _bash(String command, int seconds) async {
+    // timeout(1) ends it when it runs long; stdin is closed so nothing waits for input.
+    final p = await Process.start('timeout', ['--kill-after=5', '$seconds', 'bash', '-lc', command],
+        workingDirectory: Platform.environment['HOME']);
+    await p.stdin.close();
+    final out = StringBuffer();
+    const text = Utf8Decoder(allowMalformed: true);
+    await Future.wait([p.stdout.transform(text).forEach(out.write), p.stderr.transform(text).forEach(out.write)]);
+    final code = await p.exitCode;
+    var s = out.toString();
+    if (s.length > 30000) s = '${s.substring(0, 15000)}\n… cut …\n${s.substring(s.length - 15000)}';
+    return 'exit ${code == 124 ? '124 (timed out after ${seconds}s)' : code}\n${s.isEmpty ? '(no output)' : s}';
+  }
+
+  /// One computer action, then a screenshot once the screen has had a moment to change.
+  Future<(String, String)> _act(Remote r, Map<String, dynamic> e) async {
+    num n(String k) => e[k] is num ? e[k] as num : throw RemoteError('$k is required');
+    switch (e['command']) {
+      case 'zoom':
+        final region = [for (final v in (e['region'] as List? ?? const [])) v as num];
+        if (region.length != 4) throw const RemoteError('region is x0, y0, x1, y1');
+        return ('Zoomed in on $region. Coordinates still refer to the full screenshot.', await r.screenshot(region));
+      case 'click' || 'double_click' || 'right_click':
+        await r.click(n('x'), n('y'), button: e['command'] == 'right_click' ? 'right' : 'left', count: e['command'] == 'double_click' ? 2 : 1);
+      case 'move':
+        await r.move(n('x'), n('y'));
+      case 'type':
+        await r.type('${e['text'] ?? ''}');
+      case 'key':
+        await r.key('${e['keys'] ?? ''}');
+      case 'scroll':
+        await r.scroll(n('x'), n('y'), n('amount').toInt());
+      case 'screenshot':
+        break;
+      default:
+        throw RemoteError('Unknown action ${e['command']}');
+    }
+    if (e['command'] != 'screenshot') await Future<void>.delayed(const Duration(milliseconds: 700));
+    return ('Done.', await r.screenshot());
+  }
+
+  /// The user pressed Stop, or ended sharing from the desktop: Duou lets go of this computer at once.
+  Future<void> stopComputerUse() async {
+    computerUse.value = false;
+    await _remote?.stop();
+    if (linkSession case final s?) await _call('POST', '/link/stop', {'session': s});
   }
 
   Position? _pos;

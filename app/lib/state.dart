@@ -65,6 +65,7 @@ class AppState extends ChangeNotifier {
 
   Map<String, dynamic> get jobs => Map.of(settings['jobs'] as Map<String, dynamic>? ?? const {});
   String get brain => '${settings['brain'] ?? 'claude_api'}';
+  String get computer => '${settings['computer'] ?? 'claude'}';
 
 
   bool get learn => settings['learn'] != false;

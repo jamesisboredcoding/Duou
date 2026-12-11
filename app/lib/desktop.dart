@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'ai/api.dart';
+import 'desktop/computer_use.dart';
 import 'desktop/home.dart';
 import 'desktop/sign_in.dart';
 import 'state.dart';
@@ -27,6 +28,7 @@ Future<void> main() async {
         theme: duouTheme(),
         navigatorKey: navigator,
         home: signedIn ? const DesktopHome() : const DesktopSignIn(),
+        builder: (context, child) => ComputerUseSign(child: child!),
       ),
     ),
   );

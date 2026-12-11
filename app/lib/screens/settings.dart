@@ -174,6 +174,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   onChanged: (v) => _save(() => app.set({'brain': v})),
                                 ),
                               ),
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('Using your computer', style: body(16, weight: FontWeight.w600)),
+                                    Text('Sees your PC\'s screen while it works there.${app.gpt ? ' What goes to GPT may be used by OpenAI to train.' : ''}',
+                                        style: body(13, color: C.muted)),
+                                    const SizedBox(height: 8),
+                                    _BrainChoice(
+                                      value: app.computer,
+                                      options: [('claude', 'Claude'), if (app.gpt) ('openai', 'GPT')],
+                                      onChanged: (v) => _save(() => app.set({'computer': v})),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ],
                           ),
                           if (app.owner && app.brain == 'claude_subscription') const _SubscriptionUsage(),

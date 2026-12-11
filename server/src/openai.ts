@@ -76,14 +76,16 @@ export async function openaiJson(o: { system: string; input: string; schema: Rec
   return { text: outputText(r.output ?? []) || "{}", cents: openaiCents(r.usage) };
 }
 
-export function openaiBrain(items: Item[]): Brain {
+type Own = { name: string; description: string; schema: unknown };
+
+export function openaiBrain(items: Item[], o: { system: string; tools: Own[]; web: boolean } = { system: SYSTEM_PROMPT, tools: OWN_TOOLS, web: true }): Brain {
   return {
     async next(step) {
       const body = await responses({
           model: OPENAI_MODEL,
-          instructions: SYSTEM_PROMPT,
+          instructions: o.system,
           input: items,
-          tools: [...OWN_TOOLS.map((t) => ({ type: "function", name: t.name, description: t.description, parameters: t.schema, strict: false })), { type: "web_search" }],
+          tools: [...o.tools.map((t) => ({ type: "function", name: t.name, description: t.description, parameters: t.schema, strict: false })), ...(o.web ? [{ type: "web_search" }] : [])],
           // We keep the conversation ourselves; reasoning comes back encrypted so it can be sent again.
           store: false,
           include: ["reasoning.encrypted_content"],

@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { randomUUID } from "node:crypto";
-import { COMPLEX_MODEL, DEFAULT_MODEL, PRICES, SYSTEM_PROMPT, TOOLS, type Brain, type Call, type Image, type ToolResult } from "./agent.ts";
+import { COMPLEX_MODEL, COMPUTER, COMPUTER_SYSTEM, DEFAULT_MODEL, ownTools, PRICES, SYSTEM_PROMPT, TOOLS, type Brain, type Call, type Image, type ToolResult } from "./agent.ts";
 import { cliTurn } from "./cli.ts";
 import { memory, ownerJobs, recordSpend, settings, sql, type Memory, type Settings, type User } from "./db.ts";
 import { follow, followed, unfollow } from "./news.ts";
@@ -13,14 +13,17 @@ import { watcherLines, watchTool } from "./watch.ts";
 import { secretsVault, slug } from "./secrets.ts";
 import { fill, locationVault, mergeVaults, scrub, type Vault } from "./vault.ts";
 
+import { computerAgent, describe, devicesTool, parseDevice, pcBash, releaseComputers, startComputer, whereText, type Device } from "./link.ts";
+
 export type Send = (event: Record<string, unknown>) => void;
 type Msg = Anthropic.Beta.BetaMessageParam;
 type Block = Anthropic.Beta.BetaContentBlockParam;
 
-/** What the phone knows that the server can't: its clock, place, and files picked for this message. */
+/** What the app knows that the server can't: its clock, place, device, and files picked for this message. */
 export interface PhoneContext {
   now?: string;
   timezone?: string;
+  device?: unknown; // see parseDevice
   location?: { lat?: number; lon?: number; accuracy_m?: number };
 }
 export interface Attachment {
@@ -33,6 +36,8 @@ export interface TurnRequest {
   message: string;
   attachments?: Attachment[];
   context?: PhoneContext;
+  /** Where this chat's commands run, when the user switched it: the sandbox or their PC. */
+  where?: "cloud" | "pc";
 }
 
 export class Forbidden extends Error {}
@@ -87,6 +92,8 @@ interface Chat {
   cost: number;
   /** Started with /temp: nothing about it is kept after it's closed. */
   temp: boolean;
+  /** Where its commands run: cloud (the sandbox) or pc. */
+  where: string;
 }
 
 const isGpt = (model: string) => OPENAI_MODEL !== "" && model === OPENAI_MODEL;
@@ -94,8 +101,8 @@ const isGpt = (model: string) => OPENAI_MODEL !== "" && model === OPENAI_MODEL;
 /** A chat keeps the model family it started with, since each stores its history in its own shape. */
 async function openChat(client: Anthropic, user: User, req: TurnRequest, prefs: Settings, temp: boolean): Promise<Chat> {
   if (req.chat_id) {
-    const [row] = await sql()<{ model: string; messages: unknown[]; cli_session: string | null; cost_cents: number; temp: boolean }[]>`
-      select model, messages, cli_session, cost_cents, temp from chats where id = ${req.chat_id} and user_id = ${user.id}`;
+    const [row] = await sql()<{ model: string; messages: unknown[]; cli_session: string | null; cost_cents: number; temp: boolean; where: string }[]>`
+      select model, messages, cli_session, cost_cents, temp, "where" from chats where id = ${req.chat_id} and user_id = ${user.id}`;
     if (!row) throw new Forbidden("That chat isn't yours");
     // /temp partway through: what was kept of this chat goes too.
     if (temp && !row.temp) {
@@ -107,26 +114,28 @@ async function openChat(client: Anthropic, user: User, req: TurnRequest, prefs: 
     }
     // Chats from the Managed Agents days have no stored messages: they carry on with a fresh context.
     const model = PRICES[row.model] || isGpt(row.model) ? row.model : DEFAULT_MODEL;
-    return { id: req.chat_id, model, messages: row.messages, session: row.cli_session, cost: row.cost_cents, temp: temp || row.temp };
+    const where = req.where ?? row.where;
+    if (where !== row.where) await sql()`update chats set "where" = ${where} where id = ${req.chat_id}`;
+    return { id: req.chat_id, model, messages: row.messages, session: row.cli_session, cost: row.cost_cents, temp: temp || row.temp, where };
   }
   if (prefs.brain === "openai" && !OPENAI_MODEL) throw new Forbidden("GPT isn't set up on this server yet. Pick Claude in Settings.");
   const model = prefs.brain === "openai" ? OPENAI_MODEL : req.message && (await isComplex(client, req.message, user.owner)) ? COMPLEX_MODEL : DEFAULT_MODEL;
   const id = randomUUID();
   await sql()`insert into chats (id, user_id, "where", model, title, temp)
-    values (${id}, ${user.id}, 'cloud', ${model}, ${req.message.slice(0, 80) || "Temporary chat"}, ${temp})`;
-  return { id, model, messages: [], session: null, cost: 0, temp };
+    values (${id}, ${user.id}, ${req.where ?? "cloud"}, ${model}, ${req.message.slice(0, 80) || "Temporary chat"}, ${temp})`;
+  return { id, model, messages: [], session: null, cost: 0, temp, where: req.where ?? "cloud" };
 }
 
 /** Claude through the Messages API, one round at a time. */
-function claudeBrain(client: Anthropic, model: string, messages: Msg[]): Brain {
+function claudeBrain(client: Anthropic, model: string, messages: Msg[], o: { system: string; tools: typeof TOOLS } = { system: SYSTEM_PROMPT, tools: TOOLS }): Brain {
   return {
     async next(step) {
       // Not tied to the phone's connection: the turn finishes, saves and notifies even if the phone leaves.
       const res = await client.beta.messages.create({
         model,
         max_tokens: 16000,
-        system: SYSTEM_PROMPT,
-        tools: TOOLS,
+        system: o.system,
+        tools: o.tools,
         messages,
         thinking: { type: "adaptive" },
         output_config: { effort: "medium" },
@@ -224,7 +233,7 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
   ]);
   const chat = await openChat(client, user, req, prefs, temp);
   if (busy.has(chat.id)) throw new Forbidden("I'm still on your last message in this chat.");
-  send({ type: "chat", chat_id: chat.id, where: chat.temp ? "temp" : "cloud" });
+  send({ type: "chat", chat_id: chat.id, where: chat.temp ? "temp" : chat.where });
   if (!req.message && !req.attachments?.length) {
     const headline = "This chat is temporary: I won't keep it or remember it once you close it.";
     send({ type: "answer", headline, done: "Started a temporary chat", mood: "neutral", blocks: [] });
@@ -248,7 +257,7 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
   const mail = mailRows.map((a) => `${a.label} (${a.address})`);
   // Settings → Advanced decides whether GPT may read email; if not, a GPT chat gets no email tool results.
   const mailBlocked = gpt && (await ownerJobs()).sensitive !== "openai";
-  const context = `<context>\n${contextText(req.context, { ...mem, secrets, mail, watchers, news: news.map((n) => (n.notes ? `${n.topic} (${n.notes})` : n.topic)) }, prefs)}\n</context>`;
+  const context = `<context>\n${contextText(req.context, { ...mem, secrets, mail, watchers, news: news.map((n) => (n.notes ? `${n.topic} (${n.notes})` : n.topic)) }, prefs, whereText(user.id, chat.id, chat.where))}\n</context>`;
   const steps: string[] = [];
   const out = { answer: null as Record<string, unknown> | null, text: "" };
   let failed = false;
@@ -273,7 +282,7 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
     const filled = call.name === "save_know_how" ? call : { ...call, input: fill(call.input, call.name === "show_answer" ? shown : usable()) };
     if (call.name === "show_answer") out.answer = filled.input as Record<string, unknown>;
     // Steps show the command run, so they get scrubbed too: a filled-in password mustn't show in the chat.
-    const r = await runTool(client, user, chat.id, filled, send, signal, (l, c) => step(scrub(l, vault), c && scrub(c, vault)));
+    const r = await runTool(client, user, chat.id, filled, send, signal, (l, c) => step(scrub(l, vault), c && scrub(c, vault)), parseDevice(req.context?.device), chat.where);
     return { id: call.id, text: scrub(r.text, vault), error: r.error, image: r.image };
   };
 
@@ -322,6 +331,7 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
     throw e;
   } finally {
     busy.delete(chat.id);
+    releaseComputers(chat.id);
     const wasStopped = stopped.delete(chat.id);
     // Logged even when the turn failed: the calls that ran were still paid for.
     recordSpend(user.id, viaCli ? "claude_subscription" : gpt ? "openai" : "claude_api", "chat", viaCli ? cliCents : chat.cost - costBefore);
@@ -351,6 +361,8 @@ async function runTool(
   send: Send,
   signal: AbortSignal,
   step: (label: string, code?: string) => void,
+  device?: Device,
+  where = "cloud",
 ): Promise<{ text: string; error: boolean; image?: Image }> {
   const input = (call.input ?? {}) as Record<string, unknown>;
   try {
@@ -364,7 +376,12 @@ async function runTool(
           return { text: "The user said no. It did not run.", error: true };
         }
         step(stepLabel("bash", input), command);
-        const r = await bash(user.id, command, typeof input.timeout === "number" ? input.timeout : 120);
+        const timeout = typeof input.timeout === "number" ? input.timeout : 120;
+        if (where === "pc") {
+          const rule = (await settings(user.id)).permissions["Use my computer"] ?? "ask_first";
+          return await pcBash(user.id, chatId, command, timeout, rule, (t, d) => askPhone(user.id, chatId, call.id, t, d, send, signal));
+        }
+        const r = await bash(user.id, command, timeout);
         return { text: `exit ${r.code}\n${r.output || "(no output)"}`, error: false };
       }
       case "look": {
@@ -404,6 +421,8 @@ async function runTool(
       }
       case "phone": {
         if (signal.aborted) return { text: "Duou isn't open on the phone, so it can't act there. Tell the user to do it, or to ask again with Duou open.", error: true };
+        // It acts on the device this chat runs on, and a PC has no alarms or texts.
+        if (device?.kind === "pc") return { text: "The user is writing from their PC, and the phone tool only works when they write from their phone. Tell them to ask from the phone.", error: true };
         if (input.action === "send_sms") {
           // Same rule as email, enforced here before the phone is asked.
           const rule = (await settings(user.id)).permissions["Send emails and messages"] ?? "ask_first";
@@ -427,6 +446,26 @@ async function runTool(
           send({ type: "phone", id: call.id, ...input });
         });
         return { text: r.text || (r.ok ? "Done." : "Failed."), error: !r.ok };
+      }
+      case "devices":
+        return devicesTool(user.id);
+      case "use_computer": {
+        const task = str(input.task).trim();
+        if (!task) return { text: "task is required", error: true };
+        const prefs = await settings(user.id);
+        const rule = prefs.permissions["Use my computer"] ?? "ask_first";
+        const started = await startComputer(user.id, chatId, str(input.session) || undefined, rule, (t, d) => askPhone(user.id, chatId, call.id, t, d, send, signal), task, step);
+        if ("error" in started) return { text: started.error!, error: true };
+        // The user's pick in Settings drives it; GPT only when the server has it.
+        const gptDrives = prefs.computer === "openai" && OPENAI_MODEL !== "";
+        const screen = started.image ? [{ name: "screen.jpg", media_type: started.image.media_type, data: started.image.data }] : [];
+        const intro = `Task: ${task}${screen.length ? "\n\nThis is the screen now." : "\n\nTake a screenshot to see the screen."}`;
+        const agent = gptDrives
+          ? openaiBrain([openaiMessage([intro], screen)], { system: COMPUTER_SYSTEM, tools: ownTools([COMPUTER]), web: false })
+          : claudeBrain(client, DEFAULT_MODEL, [{ role: "user", content: [{ type: "text", text: intro }, ...attachmentBlocks(screen)] }], { system: COMPUTER_SYSTEM, tools: [COMPUTER] });
+        const r = await computerAgent({ userId: user.id, chatId, brain: agent, step, stopped: () => stopped.has(chatId) });
+        recordSpend(user.id, gptDrives ? "openai" : "claude_api", "computer", r.cents);
+        return { text: r.text || "It finished without a report.", error: false, image: r.image };
       }
       case "save_know_how": {
         const topic = str(input.topic).trim().slice(0, 120), how = str(input.how).trim();
@@ -625,10 +664,13 @@ const HUMOR_TEXT = {
 const PERMISSION_TEXT = { just_do_it: "do it without asking", ask_first: "ask first (the tool or bash confirm asks the user; don't also ask in your answer)", never: "never do it" };
 
 /** The per-turn context block: the time and place, the user's rules, and what Duou remembers. */
-export function contextText(ctx: PhoneContext = {}, mem: Memory = { facts: [], threads: [] }, prefs?: Settings) {
+export function contextText(ctx: PhoneContext = {}, mem: Memory = { facts: [], threads: [] }, prefs?: Settings, where?: string) {
   const lines = [
-    `Now on the user's phone: ${ctx.now ?? new Date().toISOString()}${ctx.timezone ? ` (${ctx.timezone})` : ""}, ${weekday(ctx.now)}.`,
+    `Now on the user's device: ${ctx.now ?? new Date().toISOString()}${ctx.timezone ? ` (${ctx.timezone})` : ""}, ${weekday(ctx.now)}.`,
   ];
+  const device = parseDevice(ctx.device);
+  lines.push(device ? `The user is writing from their ${describe(device)}.` : "The user's device: unknown (an older app).");
+  if (where) lines.push(where);
   const loc = ctx.location;
   lines.push(
     typeof loc?.lat === "number" && typeof loc.lon === "number"

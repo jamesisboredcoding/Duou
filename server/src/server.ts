@@ -8,6 +8,7 @@ import { addAccount, deleteAccount, listAccounts, startMailWatch } from "./mail.
 import { news, startPolling } from "./news.ts";
 import { OPENAI_MODEL } from "./openai.ts";
 import { mcp, subscriptionUsage } from "./cli.ts";
+import { linkResult, openLink, parseDevice, userStopped } from "./link.ts";
 import { addDevice, notify } from "./push.ts";
 import { startSchedule } from "./schedule.ts";
 import { deleteSecret, KINDS, listSecrets, saveSecret, slug, type Kind } from "./secrets.ts";
@@ -42,6 +43,7 @@ async function chat(req: IncomingMessage, res: ServerResponse, user: User) {
   if (typeof body.message !== "string" || !body.message.trim()) return json(res, 400, { error: "message is required" });
   if (body.chat_id != null && typeof body.chat_id !== "string") return json(res, 400, { error: "chat_id must be a string" });
   if (body.attachments != null && !Array.isArray(body.attachments)) return json(res, 400, { error: "attachments must be a list" });
+  if (body.where != null && body.where !== "cloud" && body.where !== "pc") return json(res, 400, { error: "where must be cloud or pc" });
 
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
   const ac = new AbortController();
@@ -282,8 +284,11 @@ const route = async (req: IncomingMessage, res: ServerResponse) => {
   }
   if (method === "GET" && chatPath) {
     if (!(await ownsChat(user.id, chatPath[1]!))) return json(res, 404, { error: "No such chat" });
-    const turns = await sql()`select prompt, answer, steps, created_at from turns where chat_id = ${chatPath[1]!} order by id`;
-    return json(res, 200, { turns });
+    const [turns, [chat]] = await Promise.all([
+      sql()`select prompt, answer, steps, created_at from turns where chat_id = ${chatPath[1]!} order by id`,
+      sql()<{ where: string }[]>`select "where" from chats where id = ${chatPath[1]!}`,
+    ]);
+    return json(res, 200, { turns, where: chat?.where ?? "cloud" });
   }
 
   if (method === "POST" && url.pathname === "/chat/stop") {
@@ -304,6 +309,26 @@ const route = async (req: IncomingMessage, res: ServerResponse) => {
     if (!chatId || !id) return json(res, 400, { error: "chat_id and id are required" });
     if (!(await ownsChat(user.id, chatId))) return json(res, 404, { error: "Nothing waiting on that" });
     return phoneDone(chatId, id, b.ok === true, str(b.text) ?? "") ? json(res, 200, { ok: true }) : json(res, 404, { error: "Nothing waiting on that" });
+  }
+  if (method === "GET" && url.pathname === "/link") {
+    let device;
+    try {
+      device = parseDevice(JSON.parse(url.searchParams.get("device") ?? "null"));
+    } catch {
+      // falls through to the 400
+    }
+    if (!device) return json(res, 400, { error: "device is required" });
+    return openLink(req, res, user.id, device);
+  }
+  if (method === "POST" && url.pathname === "/link/result") {
+    const b = await readJson(req, 8_000_000); // a screenshot
+    const id = str(b.id);
+    if (!id) return json(res, 400, { error: "id is required" });
+    return linkResult(user.id, id, b.ok === true, (str(b.text) ?? "").slice(0, 40_000), str(b.jpeg)) ? json(res, 200, { ok: true }) : json(res, 404, { error: "Nothing waiting on that" });
+  }
+  if (method === "POST" && url.pathname === "/link/stop") {
+    const session = str((await readJson(req)).session);
+    return session && userStopped(user.id, session) ? json(res, 200, { ok: true }) : json(res, 404, { error: "No such session" });
   }
   if (method === "POST" && url.pathname === "/device") {
     const token = str((await readJson(req)).token);

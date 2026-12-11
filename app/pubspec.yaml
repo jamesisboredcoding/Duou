@@ -44,6 +44,8 @@ dependencies:
   flutter_secure_storage: ^11.2.0
   audioplayers: ^6.8.1
   window_manager: ^0.7.2
+  dbus: ^0.7.15
+  ffi: ^2.2.0
 
 dev_dependencies:
   flutter_test:

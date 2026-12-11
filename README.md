@@ -173,9 +173,10 @@ cd app && flutter analyze && flutter test
 - [ ] iOS: the app built and tested on an iPhone, with phone actions as far as iOS allows (opening well-known apps
   and the alarm lists, and texts that open filled in for you to send). Written, not yet compiled
 - [ ] Self-hosted models (Ollama, vLLM and other OpenAI-compatible servers) as a brain and for background jobs
-- [ ] A PC app that signs in to the same account and works with files on your computer
-- [ ] Computer use: Duou works a browser or screen itself to get things done, with its own model choice in Advanced
-  (likely GPT, since it sees less private content)
+- [x] A PC app that signs in to the same account and works with files on your computer: switch a thread from Cloud
+  to Your PC and its commands run there
+- [x] Computer use: Duou sees and drives your PC (KDE on Linux) through the desktop's remote control permission,
+  with a clear sign while it works, Stop or Esc to end it, its own permission and its own model choice in Settings
 - [ ] Duous talking to each other: on one server, ask "when is Ana free to go shopping?" and your Duou asks Ana's.
   Each person whitelists whose Duous may reach theirs, and the answering Duou only shares what the question needs:
   never secrets, saved logins, cards, addresses or exact location, however it's asked
