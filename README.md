@@ -118,14 +118,6 @@ Everything lives in `server/.env`:
 | `DUOU_SESSION_BUDGET_CENTS` | no | Spending cap per chat, default 200 (2 USD) |
 | `TZ` | no | Time zone for the times the server shows, like `Europe/Vilnius` |
 
-## Roadmap
-
-- **Duous talking to each other.** On one server, ask "when is Ana free to go shopping?" and your Duou asks Ana's.
-  Each person whitelists whose Duous may reach theirs, and the answering Duou only shares what the question needs:
-  never secrets, saved logins, cards, addresses or exact location, however it's asked.
-- **Waiting on your PC.** With a desktop companion: "when this download finishes, move it to Projects and run the
-  tests". Duou works out what to wait for (a file, a process, a download), waits for it, then does the task.
-
 ## Privacy and security
 
 - **It's your server.** Your chats, memory and accounts live in your own Postgres. Nothing goes anywhere else
@@ -174,12 +166,20 @@ cd app && flutter analyze && flutter test
 
 - [x] Photos and text files in My Claude chats
 - [x] A browser for the agent (Playwright), for sites with logins and checkouts
+- [x] Watchers and scheduled tasks
+- [x] Temporary chats with `/temp`
+- [x] A personality, with humour and your own notes in Settings
 - [ ] iOS: the app built and tested on an iPhone, with phone actions as far as iOS allows (opening well-known apps
   and the alarm lists, and texts that open filled in for you to send). Written, not yet compiled
 - [ ] Self-hosted models (Ollama, vLLM and other OpenAI-compatible servers) as a brain and for background jobs
 - [ ] A PC app that signs in to the same account and works with files on your computer
 - [ ] Computer use: Duou works a browser or screen itself to get things done, with its own model choice in Advanced
   (likely GPT, since it sees less private content)
+- [ ] Duous talking to each other: on one server, ask "when is Ana free to go shopping?" and your Duou asks Ana's.
+  Each person whitelists whose Duous may reach theirs, and the answering Duou only shares what the question needs:
+  never secrets, saved logins, cards, addresses or exact location, however it's asked
+- [ ] Waiting on your PC: "when this download finishes, move it to Projects and run the tests". Duou works out what
+  to wait for (a file, a process, a download), waits for it, then does the task
 
 ## Status
 
