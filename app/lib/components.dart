@@ -848,7 +848,7 @@ class Composer extends StatelessWidget {
 }
 
 /// Chat commands, read at the start of a message (the server reads them the same way).
-const commands = {'/temp'};
+const commands = {'/temp', '/computer'};
 final _command = RegExp(r'^\s*/\w+(?=\s|$)');
 
 /// A message with its leading command, if it has one, picked out in [color] and bolder.

@@ -69,6 +69,7 @@ class ChatSession extends ChangeNotifier {
 
   final turns = <_Turn>[];
   String? chatId;
+
   /// Where this thread's commands run: cloud or pc (temp for a /temp chat). Tapping the pill switches it.
   String? where = 'cloud';
   bool busy = false;
@@ -325,117 +326,117 @@ class _ChatScreenState extends State<ChatScreen> {
     return CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.escape): _close},
       child: PopScope(
-      child: Scaffold(
-        backgroundColor: C.panel,
-        body: Stack(
-          children: [
-            // Nighttime: a small Duou peeks over a dark hill, so the chat itself stays dark.
-            if (C.night)
+        child: Scaffold(
+          backgroundColor: C.panel,
+          body: Stack(
+            children: [
+              // Nighttime: a small Duou peeks over a dark hill, so the chat itself stays dark.
+              if (C.night)
+                Positioned(
+                  top: top + 58,
+                  left: w / 2 - 85,
+                  width: 170,
+                  height: 120,
+                  child: Mascot(gaze: gaze, mood: mood, eyeScale: 0.45, shadow: false),
+                ),
               Positioned(
-                top: top + 58,
-                left: w / 2 - 85,
-                width: 170,
-                height: 120,
-                child: Mascot(gaze: gaze, mood: mood, eyeScale: 0.45, shadow: false),
+                // At night a wider, flatter hill, so the chat column stays on it right to its edges.
+                top: top + (C.night ? 120 : 64),
+                left: -w * (C.night ? 0.8 : 0.22),
+                right: -w * (C.night ? 0.8 : 0.22),
+                bottom: 0,
+                child: Hero(
+                  tag: 'dome',
+                  child: Mascot(gaze: gaze, mood: mood, blank: C.night),
+                ),
               ),
-            Positioned(
-              // At night a wider, flatter hill, so the chat column stays on it right to its edges.
-              top: top + (C.night ? 120 : 64),
-              left: -w * (C.night ? 0.8 : 0.22),
-              right: -w * (C.night ? 0.8 : 0.22),
-              bottom: 0,
-              child: Hero(
-                tag: 'dome',
-                child: Mascot(gaze: gaze, mood: mood, blank: C.night),
-              ),
-            ),
-            Column(
-              children: [
-                Padding(
-                  padding: EdgeInsets.fromLTRB(24, top + 8, 16, 0),
-                  child: SizedBox(
-                    height: 56,
-                    child: Row(
-                      children: [
-                        if (!widget.embedded) Text('duou', style: display(28, color: Colors.white)),
-                        if (_s.where case final where?) ...[const SizedBox(width: 10), _WherePill(where, onTap: where == 'temp' ? null : _switchWhere)],
-                        const Spacer(),
-                        if (!widget.embedded) ...[
-                        _RoundButton(Icons.history_rounded, () {
-                          Navigator.push(context, MaterialPageRoute(builder: (_) => const MemoryScreen()));
-                        }),
-                        const SizedBox(width: 8),
-                        _RoundButton(Icons.close_rounded, _close),
+              Column(
+                children: [
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(24, top + 8, 16, 0),
+                    child: SizedBox(
+                      height: 56,
+                      child: Row(
+                        children: [
+                          if (!widget.embedded) Text('duou', style: display(28, color: Colors.white)),
+                          if (_s.where case final where?) ...[const SizedBox(width: 10), _WherePill(where, onTap: where == 'temp' ? null : _switchWhere)],
+                          const Spacer(),
+                          if (!widget.embedded) ...[
+                            _RoundButton(Icons.history_rounded, () {
+                              Navigator.push(context, MaterialPageRoute(builder: (_) => const MemoryScreen()));
+                            }),
+                            const SizedBox(width: 8),
+                            _RoundButton(Icons.close_rounded, _close),
+                          ],
                         ],
-                      ],
-                    ),
-                  ),
-                ),
-                // Duou's eyes: swipe down to go back home; a chat still working carries on in the background.
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onVerticalDragEnd: (d) => (d.primaryVelocity ?? 0) > 150 ? Navigator.maybePop(context) : null,
-                  child: const SizedBox(height: 118, width: double.infinity),
-                ),
-                Expanded(
-                  child: ShaderMask(
-                    shaderCallback: (r) => const LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Colors.transparent, Colors.black],
-                      stops: [0, 0.04],
-                    ).createShader(r),
-                    blendMode: BlendMode.dstIn,
-                    child: LayoutBuilder(
-                      // Built lazily: a long chat only lays out the turns on screen.
-                      builder: (context, box) => ListView.builder(
-                        controller: _scroll,
-                        padding: EdgeInsets.fromLTRB(side, 16, side, 16),
-                        itemCount: _turns.isEmpty ? 1 : _turns.length,
-                        itemBuilder: (_, i) {
-                          // An earlier chat still loading shows nothing, not the new-chat greeting.
-                          if (_turns.isEmpty) return _loading ? const SizedBox.shrink() : _empty();
-                          final t = _turns[i];
-                          // Each turn keeps its own key so its state never moves to another turn.
-                          return ConstrainedBox(
-                            key: t.key,
-                            constraints: BoxConstraints(minHeight: i == _turns.length - 1 ? box.maxHeight - 32 : 0),
-                            child: _turn(t),
-                          );
-                        },
                       ),
                     ),
                   ),
-                ),
-                Container(
-                  color: C.surface,
-                  padding: EdgeInsets.fromLTRB(side - 8, 6, side - 8, 10 + MediaQuery.paddingOf(context).bottom),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_pending.isNotEmpty)
-                        SizedBox(
-                          height: 64,
-                          child: ListView(
-                            scrollDirection: Axis.horizontal,
-                            children: [
-                              for (final a in _pending)
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 8, bottom: 8),
-                                  child: AttachmentTile(a.name, a.meta, photo: a.photo, onRemove: () => setState(() => _pending.remove(a))),
-                                ),
-                            ],
-                          ),
-                        ),
-                      Composer(controller: _input, focus: _focus, onSend: _send, onAttach: _attach, busy: _busy),
-                    ],
+                  // Duou's eyes: swipe down to go back home; a chat still working carries on in the background.
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onVerticalDragEnd: (d) => (d.primaryVelocity ?? 0) > 150 ? Navigator.maybePop(context) : null,
+                    child: const SizedBox(height: 118, width: double.infinity),
                   ),
-                ),
-              ],
-            ),
-          ],
+                  Expanded(
+                    child: ShaderMask(
+                      shaderCallback: (r) => const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.transparent, Colors.black],
+                        stops: [0, 0.04],
+                      ).createShader(r),
+                      blendMode: BlendMode.dstIn,
+                      child: LayoutBuilder(
+                        // Built lazily: a long chat only lays out the turns on screen.
+                        builder: (context, box) => ListView.builder(
+                          controller: _scroll,
+                          padding: EdgeInsets.fromLTRB(side, 16, side, 16),
+                          itemCount: _turns.isEmpty ? 1 : _turns.length,
+                          itemBuilder: (_, i) {
+                            // An earlier chat still loading shows nothing, not the new-chat greeting.
+                            if (_turns.isEmpty) return _loading ? const SizedBox.shrink() : _empty();
+                            final t = _turns[i];
+                            // Each turn keeps its own key so its state never moves to another turn.
+                            return ConstrainedBox(
+                              key: t.key,
+                              constraints: BoxConstraints(minHeight: i == _turns.length - 1 ? box.maxHeight - 32 : 0),
+                              child: _turn(t),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                  Container(
+                    color: C.surface,
+                    padding: EdgeInsets.fromLTRB(side - 8, 6, side - 8, 10 + MediaQuery.paddingOf(context).bottom),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_pending.isNotEmpty)
+                          SizedBox(
+                            height: 64,
+                            child: ListView(
+                              scrollDirection: Axis.horizontal,
+                              children: [
+                                for (final a in _pending)
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 8, bottom: 8),
+                                    child: AttachmentTile(a.name, a.meta, photo: a.photo, onRemove: () => setState(() => _pending.remove(a))),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        Composer(controller: _input, focus: _focus, onSend: _send, onAttach: _attach, busy: _busy),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
-      ),
       ),
     );
   }
@@ -466,23 +467,28 @@ class _ChatScreenState extends State<ChatScreen> {
                 child: AttachmentTile(att.name, att.meta, photo: att.photo),
               ),
             ),
-          Align(
-            alignment: Alignment.centerRight,
-            child: Container(
-              constraints: const BoxConstraints(maxWidth: 290),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(
-                color: C.cobalt,
-                borderRadius: BorderRadius.only(
-                  topLeft: Radius.circular(22),
-                  topRight: Radius.circular(22),
-                  bottomLeft: Radius.circular(22),
-                  bottomRight: Radius.circular(6),
+          _Reveal(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 290),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                decoration: BoxDecoration(
+                  color: C.cobalt,
+                  borderRadius: BorderRadius.only(
+                    topLeft: Radius.circular(22),
+                    topRight: Radius.circular(22),
+                    bottomLeft: Radius.circular(22),
+                    bottomRight: Radius.circular(6),
+                  ),
                 ),
-              ),
-              child: Text.rich(
-                commandSpan(t.prompt, body(16, weight: FontWeight.w500, color: Colors.white), C.yellow) ??
-                    TextSpan(text: t.prompt, style: body(16, weight: FontWeight.w500, color: Colors.white)),
+                child: Text.rich(
+                  commandSpan(t.prompt, body(16, weight: FontWeight.w500, color: Colors.white), C.yellow) ??
+                      TextSpan(
+                        text: t.prompt,
+                        style: body(16, weight: FontWeight.w500, color: Colors.white),
+                      ),
+                ),
               ),
             ),
           ),
@@ -518,22 +524,24 @@ class _ChatScreenState extends State<ChatScreen> {
           ],
           if (t.error case final error?) ...[
             const SizedBox(height: 12),
-            CardBox(
-              color: C.dangerSoft,
-              child: Row(
-                children: [
-                  Icon(Icons.error_outline_rounded, color: C.danger, size: 20),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(error, style: body(15, weight: FontWeight.w600)),
-                  ),
-                ],
+            _Reveal(
+              child: CardBox(
+                color: C.dangerSoft,
+                child: Row(
+                  children: [
+                    Icon(Icons.error_outline_rounded, color: C.danger, size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(error, style: body(15, weight: FontWeight.w600)),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
           if (a != null && t.words > 0) ...[
             const SizedBox(height: 12),
-            Text(a.headline.split(' ').take(t.words).join(' '), style: display(24)),
+            _Reveal(child: Text(a.headline.split(' ').take(t.words).join(' '), style: display(24))),
           ],
           if (a != null)
             for (final b in a.blocks.take(t.blocks)) ...[const SizedBox(height: 14), _Reveal(child: BlockView(b, onSend: _send))],
@@ -575,7 +583,10 @@ class _WherePill extends StatelessWidget {
     if (onTap == null) return pill;
     return Tooltip(
       message: where == 'pc' ? 'Commands run on your PC. Tap to run them in the cloud' : 'Commands run in the cloud. Tap to run them on your PC',
-      child: MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(onTap: onTap, child: pill)),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(onTap: onTap, child: pill),
+      ),
     );
   }
 }

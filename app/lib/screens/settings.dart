@@ -15,6 +15,7 @@ import 'memory.dart';
 import 'email.dart';
 import 'look.dart';
 import 'secrets.dart';
+import '../desktop/pc_prefs.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, this.embedded = false});
@@ -159,6 +160,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               ),
                             ],
                           ),
+                          if (widget.embedded) ...[
+                            const SectionTitle('This PC', sub: 'Kept on this computer only.'),
+                            ListenableBuilder(
+                              listenable: pcPrefs,
+                              builder: (context, _) => SectionCard(
+                                children: [
+                                  RowTile(
+                                    title: 'Open when I log in',
+                                    subtitle: pcPrefs.tray ? 'Starts in the tray, ready for computer use' : 'Starts with your desktop session',
+                                    trailing: DSwitch(value: pcPrefs.startup, onChanged: pcPrefs.setStartup),
+                                  ),
+                                  RowTile(
+                                    title: 'Close to the tray',
+                                    subtitle: 'Closing the window keeps Duou running beside the clock. Quit from its menu there.',
+                                    trailing: DSwitch(value: pcPrefs.tray, onChanged: pcPrefs.setTray),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                           const SectionTitle('Brain', sub: 'Which model runs your new chats. None of them sees your location.'),
                           SectionCard(
                             children: [

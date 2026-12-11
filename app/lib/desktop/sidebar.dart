@@ -100,31 +100,7 @@ class DesktopSidebar extends StatelessWidget {
             child: ListView(
               padding: EdgeInsets.zero,
               children: [
-                for (final t in app.threads.take(12))
-                  Tappable(
-                    radius: 10,
-                    color: t.chatId == chatId ? C.surface : Colors.transparent,
-                    onTap: t.chatId == chatId ? null : () => openDesktopChat(context, chatId: t.chatId),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              t.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: t.chatId == chatId
-                                  ? body(14, weight: FontWeight.w600, color: C.cobalt)
-                                  : body(14, weight: FontWeight.w500),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(t.when, style: body(12, color: C.faint)),
-                        ],
-                      ),
-                    ),
-                  ),
+                for (final t in app.threads.take(12)) _ThreadRow(t.chatId, t.title, t.when, open: t.chatId == chatId),
               ],
             ),
           ),
@@ -188,6 +164,78 @@ class _Nav extends StatelessWidget {
             style: body(15, weight: selected ? FontWeight.w600 : FontWeight.w500, color: selected ? C.cobalt : C.body),
           ),
         ],
+      ),
+    ),
+  );
+}
+
+/// A recent thread. Hovering swaps its time for a delete button, which asks first.
+class _ThreadRow extends StatefulWidget {
+  const _ThreadRow(this.chatId, this.title, this.when, {required this.open});
+  final String chatId, title, when;
+  final bool open;
+
+  @override
+  State<_ThreadRow> createState() => _ThreadRowState();
+}
+
+class _ThreadRowState extends State<_ThreadRow> {
+  bool _hover = false;
+
+  Future<void> _delete() async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Delete this thread?'),
+        content: Text('"${widget.title}" and everything in it goes for good.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: Text('Delete', style: TextStyle(color: C.danger))),
+        ],
+      ),
+    );
+    if (yes != true || !mounted) return;
+    final nav = Navigator.of(context);
+    await app.deleteThread(widget.chatId);
+    if (widget.open) nav.popUntil((r) => r.isFirst); // it was on screen: back to Home
+  }
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    onEnter: (_) => setState(() => _hover = true),
+    onExit: (_) => setState(() => _hover = false),
+    child: Tappable(
+      radius: 10,
+      color: widget.open ? C.surface : Colors.transparent,
+      onTap: widget.open ? null : () => openDesktopChat(context, chatId: widget.chatId),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 4, 0),
+        child: SizedBox(
+          height: 36,
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  widget.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: widget.open ? body(14, weight: FontWeight.w600, color: C.cobalt) : body(14, weight: FontWeight.w500),
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (_hover)
+                IconButton(
+                  tooltip: 'Delete thread',
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 17,
+                  onPressed: _delete,
+                  icon: Icon(Icons.delete_outline_rounded, color: C.muted),
+                )
+              else
+                Padding(padding: const EdgeInsets.only(right: 8), child: Text(widget.when, style: body(12, color: C.faint))),
+            ],
+          ),
+        ),
       ),
     ),
   );

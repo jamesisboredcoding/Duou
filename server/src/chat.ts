@@ -225,9 +225,14 @@ export function costCents(model: string, u: Anthropic.Beta.BetaUsage) {
 
 /** Runs one turn to the end, even if the phone drops off. Returns the answer's headline, if any. */
 export async function runTurn(client: Anthropic, user: User, req: TurnRequest, send: Send, signal: AbortSignal) {
-  // Commands: for now only /temp, which keeps nothing of the chat once it's closed.
+  // Commands: /temp keeps nothing of the chat once it's closed.
   const temp = /^\/temp(\s|$)/i.test(req.message.trim());
   if (temp) req = { ...req, message: req.message.trim().slice(5).trim() };
+  // /computer: the task goes to the computer agent, so it isn't done with curl or the sandbox's browser instead. Saved as typed.
+  const computer = /^\/computer(\s|$)/i.test(req.message.trim());
+  const said = computer
+    ? `[/computer] Do this on the user's PC with use_computer: hand the whole task to your computer agent. Don't do it with bash, curl, web tools or the sandbox browser.\n\n${req.message.trim().slice(9).trim()}`
+    : req.message;
   const files = attachmentBlocks(req.attachments); // reject unsupported files before anything is created
   const offset = req.context?.now?.match(/([+-])(\d{2}):(\d{2})$/);
   const [mem, prefs] = await Promise.all([
@@ -293,7 +298,7 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
   try {
     if (viaCli) {
       const texts = attached.filter((f) => f.media_type.startsWith("text/"));
-      const prompt = [context, req.message, ...texts.map((f) => `<file name="${f.name}">\n${Buffer.from(f.data, "base64").toString("utf8")}\n</file>`)].join("\n\n");
+      const prompt = [context, said, ...texts.map((f) => `<file name="${f.name}">\n${Buffer.from(f.data, "base64").toString("utf8")}\n</file>`)].join("\n\n");
       const photos = attached.filter((f) => IMAGE_TYPES.has(f.media_type));
       const r = await cliTurn({ model: chat.model, session: chat.session, prompt, exec, step, photos });
       chat.session = r.session;
@@ -301,10 +306,10 @@ export async function runTurn(client: Anthropic, user: User, req: TurnRequest, s
       out.text = r.text;
     } else {
       const brain = gpt
-        ? openaiBrain([...closeOpenAI(chat.messages as Record<string, unknown>[]), openaiMessage([context, req.message], req.attachments)])
+        ? openaiBrain([...closeOpenAI(chat.messages as Record<string, unknown>[]), openaiMessage([context, said], req.attachments)])
         : claudeBrain(client, chat.model, [
             ...closeDangling(chat.messages as Msg[]),
-            { role: "user", content: [{ type: "text", text: context }, { type: "text", text: req.message }, ...files] },
+            { role: "user", content: [{ type: "text", text: context }, { type: "text", text: said }, ...files] },
           ]);
       for (let round = 0; !out.answer && !stopped.has(chat.id); round++) {
         if (round >= MAX_ROUNDS) {

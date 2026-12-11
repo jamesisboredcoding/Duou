@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'ai/api.dart';
 import 'desktop/computer_use.dart';
 import 'desktop/home.dart';
+import 'desktop/pc_prefs.dart';
 import 'desktop/sign_in.dart';
 import 'desktop/splash.dart';
 import 'state.dart';
@@ -10,7 +11,7 @@ import 'theme.dart';
 
 /// The PC app: its own entry point, so the phone's push and Firebase setup stay out of it.
 /// Run with: flutter run -d linux -t lib/desktop.dart --dart-define=DUOU_API=https://your.duou.server
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   final signedIn = await ai.restore();
   final navigator = GlobalKey<NavigatorState>();
@@ -21,6 +22,9 @@ Future<void> main() async {
     navigator.currentState?.pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const DesktopSignIn()), (_) => false);
   });
   await looks.load();
+  await pcPrefs.load();
+  // Started at login: straight to the tray when there is one, so it's there for computer use without a window in the way.
+  if (args.contains('--background') && pcPrefs.tray) WidgetsBinding.instance.addPostFrameCallback((_) => pcPrefs.close());
   runApp(
     LookScope(
       builder: (_) => MaterialApp(

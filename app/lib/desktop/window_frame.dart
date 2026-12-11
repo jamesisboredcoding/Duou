@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../theme.dart';
+import 'pc_prefs.dart';
 
 /// Our own title bar, the system one being off (linux/runner/my_application.cc), so each screen's colour
 /// runs to the top edge: a strip along the top that drags the window (double-click maximises),
@@ -34,7 +35,7 @@ class WindowFrame extends StatelessWidget {
                   if (w == null) return;
                   w.isMaximized ? w.unmaximize() : w.maximize();
                 }),
-                _WindowButton(Icons.close_rounded, 'Close', ink, () => window()?.close(), hover: C.danger),
+                _WindowButton(Icons.close_rounded, 'Close', ink, pcPrefs.close, hover: C.danger),
                 const SizedBox(width: 10),
               ],
             ),
