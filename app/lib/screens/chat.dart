@@ -133,7 +133,11 @@ class ChatSession extends ChangeNotifier {
         final h = await ai.history(chatId!);
         if (h.busy) continue;
         final last = h.turns.lastOrNull;
-        if (last == null || last.prompt != t.prompt) return; // not saved: it failed or was stopped
+        // Not saved: the server restarted mid-turn, or it failed or was stopped before saving.
+        if (last == null || last.prompt != t.prompt) {
+          t.error = 'Duou stopped before it finished, maybe because the server restarted. Try again.';
+          return;
+        }
         if (last.answer == null) t.error = 'This one didn\'t finish.';
         t.steps
           ..clear()
@@ -515,7 +519,7 @@ class _ChatScreenState extends State<ChatScreen> {
           if (t.error case final error?) ...[
             const SizedBox(height: 12),
             CardBox(
-              color: const Color(0xFFFDECEE),
+              color: C.dangerSoft,
               child: Row(
                 children: [
                   Icon(Icons.error_outline_rounded, color: C.danger, size: 20),

@@ -29,6 +29,7 @@ abstract final class C {
   static Color get chevron => _(0xFFA6ADD6, 0xFF6B7080);
   static Color get dome => _(0xFFFFFFFF, 0xFFE8EAF2); // the mascot, a touch dimmer at night
   static Color get danger => _(0xFFD12C3C, 0xFFFF6B78);
+  static Color get dangerSoft => _(0xFFFDECEE, 0xFF3A1E24); // behind error text
 }
 
 enum Look { auto, day, night }
