@@ -470,7 +470,7 @@ async function runTool(
             step,
             exec: async (c) => {
               if (stopped.has(chatId)) return { id: c.id, text: "The user stopped this chat. Stop now.", error: true };
-              if (++calls > 80) return { id: c.id, text: "That's the most steps one computer task gets. Stop and report.", error: true };
+              if (++calls > prefs.computer_steps) return { id: c.id, text: "That's the most steps one computer task gets. Stop and report.", error: true };
               const res = await computerTool(user.id, chatId, (c.input ?? {}) as Record<string, unknown>, step);
               image = res.image ?? image;
               return { id: c.id, ...res };

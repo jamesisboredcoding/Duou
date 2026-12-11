@@ -73,3 +73,9 @@ test("humor takes only its three values; personality is trimmed and capped", asy
   assert.equal(mergeSettings(DEFAULT_SETTINGS, { humor: "evil" }).humor, "light");
   assert.equal(mergeSettings(DEFAULT_SETTINGS, { personality: `  ${"x".repeat(700)} ` }).personality.length, 600);
 });
+
+test("computer_steps is clamped to 20–1000 and must be a number", () => {
+  assert.equal(mergeSettings(DEFAULT_SETTINGS, { computer_steps: 5000 }).computer_steps, 1000);
+  assert.equal(mergeSettings(DEFAULT_SETTINGS, { computer_steps: 3 }).computer_steps, 20);
+  assert.equal(mergeSettings(DEFAULT_SETTINGS, { computer_steps: "lots" }).computer_steps, 80);
+});

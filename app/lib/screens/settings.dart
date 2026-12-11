@@ -191,6 +191,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   ],
                                 ),
                               ),
+                              if (app.computer == 'my_claude')
+                                RowTile(
+                                  title: 'Actions per task',
+                                  subtitle: 'Each look, click or key press is one. It stops and reports after this many.',
+                                  trailing: Container(
+                                    decoration: BoxDecoration(color: C.bg, borderRadius: BorderRadius.circular(18)),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        IconButton(
+                                          visualDensity: VisualDensity.compact,
+                                          tooltip: 'Fewer',
+                                          icon: Icon(Icons.remove_rounded, size: 18, color: C.ink),
+                                          onPressed: () => _save(() => app.set({'computer_steps': (app.computerSteps - 20).clamp(20, 1000)})),
+                                        ),
+                                        Text('${app.computerSteps}', style: body(15, weight: FontWeight.w700)),
+                                        IconButton(
+                                          visualDensity: VisualDensity.compact,
+                                          tooltip: 'More',
+                                          icon: Icon(Icons.add_rounded, size: 18, color: C.ink),
+                                          onPressed: () => _save(() => app.set({'computer_steps': (app.computerSteps + 20).clamp(20, 1000)})),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
                             ],
                           ),
                           if (app.owner && app.brain == 'claude_subscription') const _SubscriptionUsage(),

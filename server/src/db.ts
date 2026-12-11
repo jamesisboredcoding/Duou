@@ -22,7 +22,9 @@ export interface Settings {
   /** What runs the chats. claude_subscription is the owner's own Claude login through Claude Code. */
   brain: (typeof BRAINS)[number];
   /** What drives the computer when Duou uses the user's PC: it sees their screen, so it's their pick. */
-  computer: "claude" | "my_claude" | "openai"; // my_claude: the owner's subscription
+  computer: "claude" | "my_claude" | "openai";
+  /** Most actions one computer task gets on My Claude (the API and GPT keep 80: they cost money). */
+  computer_steps: number; // my_claude: the owner's subscription
   /** Owner only, for the whole server: who does the small background jobs. */
   /** sensitive: whatever reads email and other private content, in chats and in the inbox watcher. */
   /** my_claude runs the owner's own jobs on their subscription; everyone else's go to the Claude API. */
@@ -55,6 +57,7 @@ export const DEFAULT_SETTINGS: Settings = {
   morning_brief: "07:30",
   brain: "claude_api",
   computer: "claude",
+  computer_steps: 80,
   jobs: { routing: "claude", brief: "claude", news: "claude", sensitive: "claude" },
   mail_block: [],
   humor: "light",
@@ -183,6 +186,10 @@ export function mergeSettings(current: Settings, patch: Record<string, unknown>)
     }
     if (k === "personality") {
       if (typeof v === "string") out[k] = v.trim().slice(0, 600);
+      continue;
+    }
+    if (k === "computer_steps") {
+      if (typeof v === "number" && Number.isFinite(v)) out[k] = Math.min(1000, Math.max(20, Math.round(v)));
       continue;
     }
     if (k === "computer") {
