@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../components.dart';
+import '../desktop/sidebar.dart';
 import '../state.dart';
 import '../theme.dart';
 import 'chat.dart';
@@ -8,7 +9,10 @@ import 'header.dart';
 
 /// Mid-term memory: past chats summed up into threads that fade unless kept.
 class MemoryScreen extends StatefulWidget {
-  const MemoryScreen({super.key});
+  const MemoryScreen({super.key, this.embedded = false});
+
+  /// Inside the PC app's window, beside its sidebar: no back bar.
+  final bool embedded;
 
   @override
   State<MemoryScreen> createState() => _MemoryScreenState();
@@ -25,8 +29,10 @@ class _MemoryScreenState extends State<MemoryScreen> {
             final q = _q.toLowerCase();
             final shown = app.threads.where((t) => '${t.title} ${t.summary}'.toLowerCase().contains(q));
             Iterable<MemoryThread> by(ThreadStatus s) => shown.where((t) => t.status == s);
+            final w = MediaQuery.sizeOf(context).width;
+            final side = w > 768 ? (w - 720) / 2 : 18.0; // the header's centred column on a wide window
             return Column(children: [
-              const NavBar(),
+              if (!widget.embedded) const NavBar(),
               Expanded(child: ListView(padding: EdgeInsets.zero, children: [
               BlueHeader(
                 title: 'On my mind',
@@ -55,7 +61,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 ),
               ),
               Padding(
-                padding: EdgeInsets.fromLTRB(18, 0, 18, 40 + MediaQuery.paddingOf(context).bottom),
+                padding: EdgeInsets.fromLTRB(side, 0, side, 40 + MediaQuery.paddingOf(context).bottom),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   for (final (status, title) in [
                     (ThreadStatus.open, 'Still open'),
@@ -76,7 +82,9 @@ class _MemoryScreenState extends State<MemoryScreen> {
                                   (_) => context.mounted ? toast(context, 'Keeping "${t.title}" for good') : null,
                                   onError: (Object e) => context.mounted ? toast(context, '$e') : null,
                                 ),
-                            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(chatId: t.chatId))),
+                            onTap: () => widget.embedded
+                                ? openDesktopChat(context, chatId: t.chatId)
+                                : Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(chatId: t.chatId))),
                             onLongPress: () => confirmDeleteThread(context, t.chatId, t.title),
                           ),
                         ),
@@ -129,7 +137,7 @@ Future<void> confirmDeleteThread(BuildContext context, String chatId, String tit
 
 void showFacts(BuildContext context) => showModalBottomSheet(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: C.surface,
       showDragHandle: true,
       builder: (_) => ListenableBuilder(
         listenable: app,

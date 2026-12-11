@@ -46,7 +46,7 @@ class _UnreachableScreenState extends State<UnreachableScreen> {
         canPop: false,
         // Same layout as the splash: words up top, the big dome along the bottom (its white runs under the nav bar).
         child: Scaffold(
-          backgroundColor: C.cobalt,
+          backgroundColor: C.panel,
           body: LayoutBuilder(builder: (context, box) {
             final x = box.maxWidth / 390, y = box.maxHeight / 844;
             return Stack(clipBehavior: Clip.hardEdge, children: [

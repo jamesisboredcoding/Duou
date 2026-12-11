@@ -8,13 +8,16 @@ class BlueHeader extends StatelessWidget {
   final Widget? bottom, peek;
 
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) {
+    final w = MediaQuery.sizeOf(context).width;
+    final wide = w > 768; // the PC panel: line up with the page's centred column
+    return Container(
         clipBehavior: Clip.hardEdge,
-        decoration: const BoxDecoration(color: C.cobalt),
+        decoration: BoxDecoration(color: C.panel),
         child: Stack(children: [
           if (peek != null) Positioned(right: -10, bottom: 0, width: 140, height: 74, child: peek!),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 24, 28),
+            padding: wide ? EdgeInsets.fromLTRB((w - 720) / 2 - 4, 36, 48, 32) : const EdgeInsets.fromLTRB(16, 14, 24, 28),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Padding(
                 padding: const EdgeInsets.only(left: 8),
@@ -32,6 +35,7 @@ class BlueHeader extends StatelessWidget {
           ),
         ]),
       );
+  }
 }
 
 /// Stays put while the page scrolls under it.
@@ -40,7 +44,7 @@ class NavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        color: C.cobalt,
+        color: C.panel,
         padding: EdgeInsets.fromLTRB(16, MediaQuery.paddingOf(context).top + 8, 24, 4),
         alignment: Alignment.centerLeft,
         child: GestureDetector(

@@ -78,7 +78,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final domeH = (MediaQuery.sizeOf(context).height * 0.26).clamp(170.0, 250.0) + pad.bottom;
 
     return Scaffold(
-      backgroundColor: C.cobalt,
+      backgroundColor: C.panel,
       body: Column(
         children: [
           Padding(
@@ -240,7 +240,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _whileAway(BuildContext context, HomeData h) => showModalBottomSheet(
     context: context,
-    backgroundColor: Colors.white,
+    backgroundColor: C.surface,
     showDragHandle: true,
     builder: (sheet) => SafeArea(
       child: Padding(
@@ -285,7 +285,7 @@ class _InlineChip extends StatelessWidget {
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-        child: Text(text, style: display(28, height: 1.2)),
+        child: Text(text, style: display(28, color: C.navy, height: 1.2)),
       ),
     ),
   );

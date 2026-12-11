@@ -71,7 +71,7 @@ class _SecretsSectionsState extends State<SecretsSections> {
             title: '${s['label']}',
             subtitle: '${s['hint'] ?? ''}',
             trailing: IconButton(
-              icon: const Icon(Icons.delete_outline_rounded, color: C.muted),
+              icon: Icon(Icons.delete_outline_rounded, color: C.muted),
               onPressed: () => _delete(kind, '${s['label']}'),
             ),
           ),
@@ -83,7 +83,7 @@ class _SecretsSectionsState extends State<SecretsSections> {
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: C.surface,
       builder: (_) => FieldsSheet(
         title: title,
         fields: [
@@ -113,7 +113,7 @@ class _SecretsSectionsState extends State<SecretsSections> {
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: C.surface,
       builder: (_) => FieldsSheet(
         title: 'Change $label',
         note: 'Fill in only what changed. Anything left empty stays as it is.',
@@ -131,7 +131,7 @@ class _SecretsSectionsState extends State<SecretsSections> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        backgroundColor: Colors.white,
+        backgroundColor: C.surface,
         title: Text('Delete $label?', style: display(22)),
         content: Text('I won\'t be able to use it any more.', style: body(15, color: C.body)),
         actions: [

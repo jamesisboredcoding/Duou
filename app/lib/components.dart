@@ -80,8 +80,8 @@ class SuggestionChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-        color: Colors.white,
-        shape: StadiumBorder(side: BorderSide(color: C.rail.withValues(alpha: 0.8), width: 1.5)),
+        color: C.surface,
+        shape: StadiumBorder(side: BorderSide(color: C.track.withValues(alpha: 0.8), width: 1.5)),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
@@ -100,15 +100,15 @@ class RecallChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-        color: Colors.white,
-        shape: const StadiumBorder(side: BorderSide(color: C.rail, width: 1.5)),
+        color: C.surface,
+        shape: StadiumBorder(side: BorderSide(color: C.track, width: 1.5)),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(10, 6, 12, 6),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.history_rounded, size: 15, color: C.cobalt),
+              Icon(Icons.history_rounded, size: 15, color: C.cobalt),
               const SizedBox(width: 6),
               Flexible(child: Text(text, style: body(13, weight: FontWeight.w600))),
             ]),
@@ -129,21 +129,24 @@ class _LearnedChipState extends State<LearnedChip> {
   bool _undone = false;
 
   @override
-  Widget build(BuildContext context) => AnimatedSize(
+  Widget build(BuildContext context) {
+    final undo = C.night ? C.yellow : C.cobalt; // cobalt is too dim on the dark yellow chip
+    return AnimatedSize(
         duration: const Duration(milliseconds: 200),
         alignment: Alignment.centerLeft,
         child: Container(
+          constraints: const BoxConstraints(maxWidth: 460), // a long fact wraps instead of running across the chat
           padding: const EdgeInsets.fromLTRB(10, 6, 12, 6),
           decoration: BoxDecoration(
-            color: _undone ? C.mist : const Color(0xFFFFEFA8),
+            color: _undone ? C.mist : C.needsChip,
             borderRadius: BorderRadius.circular(14),
           ),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.auto_awesome_rounded, size: 14, color: _undone ? C.muted : C.navy),
+            Icon(Icons.auto_awesome_rounded, size: 14, color: _undone ? C.muted : C.ink),
             const SizedBox(width: 6),
             Flexible(
               child: Text(_undone ? 'Forgotten' : 'I\'ll remember: ${widget.fact}',
-                  style: body(13, weight: FontWeight.w600, color: _undone ? C.muted : C.navy)),
+                  style: body(13, weight: FontWeight.w600, color: _undone ? C.muted : C.ink)),
             ),
             if (!_undone) ...[
               const SizedBox(width: 8),
@@ -153,13 +156,14 @@ class _LearnedChipState extends State<LearnedChip> {
                   setState(() => _undone = true);
                 },
                 child: Text('Undo',
-                    style: body(13, weight: FontWeight.w700, color: C.cobalt)
-                        .copyWith(decoration: TextDecoration.underline, decorationColor: C.cobalt)),
+                    style: body(13, weight: FontWeight.w700, color: undo)
+                        .copyWith(decoration: TextDecoration.underline, decorationColor: undo)),
               ),
             ],
           ]),
         ),
       );
+  }
 }
 
 // ---------- Work trail ----------
@@ -224,7 +228,7 @@ class _WorkTrailState extends State<WorkTrail> with SingleTickerProviderStateMix
         widget.live
             ? RotationTransition(
                 turns: _spin, child: const Icon(Icons.auto_awesome_rounded, size: 14, color: Colors.white))
-            : const Icon(Icons.auto_awesome_rounded, size: 14, color: C.cobalt),
+            : Icon(Icons.auto_awesome_rounded, size: 14, color: C.cobalt),
         const SizedBox(width: 6),
         Flexible(
           child: AnimatedSwitcher(
@@ -241,7 +245,7 @@ class _WorkTrailState extends State<WorkTrail> with SingleTickerProviderStateMix
           AnimatedRotation(
             turns: _open ? 0.5 : 0,
             duration: const Duration(milliseconds: 200),
-            child: const Icon(Icons.expand_more_rounded, size: 18, color: C.muted),
+            child: Icon(Icons.expand_more_rounded, size: 18, color: C.muted),
           ),
         ],
       ]),
@@ -253,13 +257,13 @@ class _WorkTrailState extends State<WorkTrail> with SingleTickerProviderStateMix
         curve: Curves.easeOutCubic,
         alignment: Alignment.topLeft,
         child: !_open
-            ? const SizedBox(width: double.infinity)
+            ? SizedBox(width: double.infinity)
             : Padding(
-                padding: const EdgeInsets.only(top: 10),
+                padding: EdgeInsets.only(top: 10),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   if (widget.steps.isNotEmpty) CardBox(child: StepList(widget.steps)),
                   if (widget.code != null) ...[
-                    const SizedBox(height: 8),
+                    SizedBox(height: 8),
                     CodeBox('What I ran', widget.code!),
                   ],
                 ]),
@@ -272,15 +276,15 @@ class _WorkTrailState extends State<WorkTrail> with SingleTickerProviderStateMix
 // ---------- Containers ----------
 
 class CardBox extends StatelessWidget {
-  const CardBox({super.key, required this.child, this.color = C.bg, this.padding = const EdgeInsets.all(16)});
+  const CardBox({super.key, required this.child, this.color, this.padding = const EdgeInsets.all(16)});
   final Widget child;
-  final Color color;
+  final Color? color;
   final EdgeInsets padding;
 
   @override
   Widget build(BuildContext context) => Container(
         padding: padding,
-        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(20)),
+        decoration: BoxDecoration(color: color ?? C.bg, borderRadius: BorderRadius.circular(20)),
         child: child,
       );
 }
@@ -291,12 +295,14 @@ class SectionCard extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => Container(
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
+  Widget build(BuildContext context) => Material(
+        // Its own Material, so hover and tap highlights stay inside the rounded corners.
+        color: C.surface,
+        borderRadius: BorderRadius.circular(20),
         clipBehavior: Clip.antiAlias,
         child: Column(children: [
           for (var i = 0; i < children.length; i++) ...[
-            if (i > 0) const Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: C.bg),
+            if (i > 0) Divider(height: 1, thickness: 1, indent: 16, endIndent: 16, color: C.bg),
             children[i],
           ],
         ]),
@@ -336,12 +342,12 @@ class _StepRow extends StatelessWidget {
   final bool last;
 
   Widget _marker() => switch (s.kind) {
-        StepKind.start => _dot(14, C.yellow, border: C.navy),
-        StepKind.stop => _dot(13, Colors.white, border: C.cobalt),
-        StepKind.end => _dot(12, C.navy),
-        StepKind.waiting => _dot(13, Colors.white, border: C.track),
-        StepKind.done => const Icon(Icons.check_circle_rounded, size: 18, color: C.cobalt),
-        StepKind.current => const SizedBox(
+        StepKind.start => _dot(14, C.yellow, border: C.ink),
+        StepKind.stop => _dot(13, C.surface, border: C.cobalt),
+        StepKind.end => _dot(12, C.ink),
+        StepKind.waiting => _dot(13, C.surface, border: C.track),
+        StepKind.done => Icon(Icons.check_circle_rounded, size: 18, color: C.cobalt),
+        StepKind.current => SizedBox(
             width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2.4, color: C.cobalt)),
         StepKind.transit => Container(
             width: 20,
@@ -369,7 +375,7 @@ class _StepRow extends StatelessWidget {
       child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SizedBox(
           width: 46,
-          child: Text(s.time, style: body(14, weight: FontWeight.w700, color: faded ? C.chevron : C.navy)),
+          child: Text(s.time, style: body(14, weight: FontWeight.w700, color: faded ? C.chevron : C.ink)),
         ),
         SizedBox(
           width: 26,
@@ -377,7 +383,7 @@ class _StepRow extends StatelessWidget {
             SizedBox(height: 20, child: Center(child: _marker())),
             if (!last)
               Expanded(
-                child: Container(width: 2.5, margin: const EdgeInsets.symmetric(vertical: 2), color: C.rail),
+                child: Container(width: 2.5, margin: const EdgeInsets.symmetric(vertical: 2), color: C.track),
               ),
           ]),
         ),
@@ -389,7 +395,7 @@ class _StepRow extends StatelessWidget {
               Text(s.title,
                   style: body(15,
                       weight: FontWeight.w700,
-                      color: faded ? C.chevron : (s.kind == StepKind.current ? C.cobalt : C.navy))),
+                      color: faded ? C.chevron : (s.kind == StepKind.current ? C.cobalt : C.ink))),
               if (s.detail != null) Text(s.detail!, style: body(13, color: faded ? C.chevron : C.muted)),
             ]),
           ),
@@ -425,7 +431,7 @@ class RowTile extends StatelessWidget {
   Widget build(BuildContext context) => InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          padding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Row(children: [
             if (icon != null) ...[
               Container(
@@ -434,21 +440,21 @@ class RowTile extends StatelessWidget {
                 decoration: BoxDecoration(color: C.mist, borderRadius: BorderRadius.circular(13)),
                 child: Icon(icon, size: 20, color: C.cobalt),
               ),
-              const SizedBox(width: 14),
+              SizedBox(width: 14),
             ],
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(title, style: body(16, weight: FontWeight.w600, color: titleColor ?? C.navy)),
+                Text(title, style: body(16, weight: FontWeight.w600, color: titleColor ?? C.ink)),
                 if (subtitle != null) Text(subtitle!, style: body(14, color: C.muted)),
               ]),
             ),
-            if (trailing != null) ...[const SizedBox(width: 10), trailing!],
+            if (trailing != null) ...[SizedBox(width: 10), trailing!],
           ]),
         ),
       );
 }
 
-const chevron = Icon(Icons.chevron_right_rounded, color: C.chevron);
+Icon get chevron => Icon(Icons.chevron_right_rounded, color: C.chevron);
 
 Text valueText(String v) => Text(v, style: body(16, weight: FontWeight.w700, color: C.cobalt));
 
@@ -491,7 +497,7 @@ class GradeTable extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 child: Row(children: [
                   Expanded(child: Text(r.subject, style: body(15, weight: FontWeight.w700))),
-                  Text(r.marks, style: body(14, weight: FontWeight.w500, color: r.isNew ? C.navy : C.muted)),
+                  Text(r.marks, style: body(14, weight: FontWeight.w500, color: r.isNew ? C.ink : C.muted)),
                   if (r.isNew) Text('  new', style: body(12, weight: FontWeight.w700, color: C.amberText)),
                   SizedBox(
                     width: 48,
@@ -569,7 +575,7 @@ class _ApprovalCardState extends State<ApprovalCard> {
               color: C.mist,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               child: Row(children: [
-                const Icon(Icons.check_circle_rounded, color: C.cobalt, size: 20),
+                Icon(Icons.check_circle_rounded, color: C.cobalt, size: 20),
                 const SizedBox(width: 10),
                 Expanded(child: Text(_result!, style: body(15, weight: FontWeight.w700))),
               ]),
@@ -577,7 +583,7 @@ class _ApprovalCardState extends State<ApprovalCard> {
           : Container(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: C.surface,
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(color: C.yellow, width: 2),
               ),
@@ -635,7 +641,7 @@ class AttachmentTile extends StatelessWidget {
           ),
           if (onRemove != null) ...[
             const SizedBox(width: 6),
-            GestureDetector(onTap: onRemove, child: const Icon(Icons.close_rounded, size: 18, color: C.muted)),
+            GestureDetector(onTap: onRemove, child: Icon(Icons.close_rounded, size: 18, color: C.muted)),
           ],
         ]),
       );
@@ -724,10 +730,10 @@ class ThreadCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final fading = t.status == ThreadStatus.fading;
     return Material(
-      color: fading ? Colors.white.withValues(alpha: 0.6) : Colors.white,
+      color: fading ? C.surface.withValues(alpha: 0.6) : C.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        side: fading ? const BorderSide(color: C.track, width: 1.5) : BorderSide.none,
+        side: fading ? BorderSide(color: C.track, width: 1.5) : BorderSide.none,
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -737,7 +743,7 @@ class ThreadCard extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
-              Expanded(child: Text(t.title, style: display(19, color: fading ? C.faint : C.navy))),
+              Expanded(child: Text(t.title, style: display(19, color: fading ? C.faint : C.ink))),
               Text(t.when, style: body(13, weight: FontWeight.w500, color: fading ? C.chevron : C.faint)),
             ]),
             const SizedBox(height: 6),
@@ -758,7 +764,7 @@ class ThreadCard extends StatelessWidget {
                   ]),
                 ),
               ThreadStatus.wrapped => Row(children: [
-                  const Icon(Icons.check_rounded, size: 15, color: C.cobalt),
+                  Icon(Icons.check_rounded, size: 15, color: C.cobalt),
                   const SizedBox(width: 5),
                   Text(t.note, style: body(12, weight: FontWeight.w700, color: C.cobalt)),
                 ]),
@@ -796,7 +802,7 @@ class Composer extends StatelessWidget {
             child: InkWell(
               customBorder: const CircleBorder(),
               onTap: onAttach,
-              child: const SizedBox(width: 48, height: 48, child: Icon(Icons.add_rounded, color: C.cobalt, size: 26)),
+              child: SizedBox(width: 48, height: 48, child: Icon(Icons.add_rounded, color: C.cobalt, size: 26)),
             ),
           ),
           const SizedBox(width: 10),

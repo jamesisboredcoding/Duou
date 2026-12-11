@@ -23,6 +23,11 @@ static void my_application_activate(GApplication* application) {
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
   gtk_window_set_default_size(window, 1280, 720);
+  // Smallest that still fits Home: the sidebar, the right panel, and a usable middle.
+  GdkGeometry min_size = {};
+  min_size.min_width = 1000;
+  min_size.min_height = 640;
+  gtk_window_set_geometry_hints(window, nullptr, &min_size, GDK_HINT_MIN_SIZE);
 
   // If you want to use a header bar, uncomment the following lines.
   // Header bars are commonly used in GNOME based desktop environments and
@@ -33,7 +38,24 @@ static void my_application_activate(GApplication* application) {
   // gtk_header_bar_set_show_close_button(header_bar, TRUE);
   // gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
 
-  gtk_window_set_title(window, "duou");
+  gtk_window_set_title(window, "Duou");
+  // No system title bar: the app draws its own (lib/desktop/window_frame.dart).
+  gtk_window_set_decorated(window, FALSE);
+  // Duou's face in the taskbar and the window switcher: data/icon.png beside the executable.
+  g_autofree gchar* exe = g_file_read_link("/proc/self/exe", nullptr);
+  if (exe != nullptr) {
+    g_autofree gchar* dir = g_path_get_dirname(exe);
+    g_autofree gchar* icon = g_build_filename(dir, "data", "icon.png", nullptr);
+    // Scaled down: X11 drops an icon as big as the 2048px original.
+    static const int kIconSizes[] = {256, 64, 32};
+    GList* icons = nullptr;
+    for (int size : kIconSizes) {
+      GdkPixbuf* pixbuf = gdk_pixbuf_new_from_file_at_size(icon, size, size, nullptr);
+      if (pixbuf != nullptr) icons = g_list_append(icons, pixbuf);
+    }
+    gtk_window_set_icon_list(window, icons);
+    g_list_free_full(icons, g_object_unref);
+  }
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(

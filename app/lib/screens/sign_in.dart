@@ -56,7 +56,7 @@ class _SignInScreenState extends State<SignInScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        backgroundColor: C.cobalt,
+        backgroundColor: C.panel,
         body: SafeArea(
           child: ListView(padding: const EdgeInsets.fromLTRB(24, 48, 24, 24), children: [
             const Center(child: SizedBox(width: 150, height: 106, child: Mascot(eyeScale: 0.8, shadow: false))),

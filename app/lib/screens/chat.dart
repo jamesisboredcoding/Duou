@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -139,7 +140,7 @@ class ChatSession extends ChangeNotifier {
 }
 
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({super.key, this.prompt, this.chatId, this.session});
+  const ChatScreen({super.key, this.prompt, this.chatId, this.session, this.embedded = false});
   final String? prompt;
 
   /// Reopens an earlier chat and carries on in the same session.
@@ -147,6 +148,9 @@ class ChatScreen extends StatefulWidget {
 
   /// A parked chat to show again as it was.
   final ChatSession? session;
+
+  /// Inside the PC app's window, beside its sidebar: no wordmark, history or close button of its own.
+  final bool embedded;
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -163,6 +167,7 @@ class _ChatScreenState extends State<ChatScreen> {
   List<_Turn> get _turns => _s.turns;
   bool get _busy => _s.busy;
   String? get _chatId => _s.chatId;
+  bool _loading = false;
 
   @override
   void initState() {
@@ -180,7 +185,8 @@ class _ChatScreenState extends State<ChatScreen> {
     if (resumed != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _scroll.hasClients ? _scroll.jumpTo(_scroll.position.maxScrollExtent) : null);
     } else if (widget.chatId case final id?) {
-      ai.history(id).then((past) {
+      _loading = true;
+      ai.history(id).whenComplete(() => mounted ? setState(() => _loading = false) : null).then((past) {
         if (!mounted) return;
         setState(() => _turns.insertAll(0, past.map(_Turn.past))); // before a prompt sent meanwhile
         WidgetsBinding.instance.addPostFrameCallback((_) => _scroll.hasClients ? _scroll.jumpTo(_scroll.position.maxScrollExtent) : null);
@@ -257,7 +263,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _focus.unfocus();
     final picked = await showModalBottomSheet<List<Picked>>(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: C.surface,
       showDragHandle: true,
       builder: (_) => const _AttachSheet(),
     );
@@ -268,24 +274,38 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget build(BuildContext context) {
     final w = MediaQuery.sizeOf(context).width;
     final top = MediaQuery.paddingOf(context).top;
+    // A readable column on a wide window; a phone keeps its 24 at the edges.
+    final side = w > 768 ? (w - 720) / 2 : 24.0;
     final gaze = !_busy && _focus.hasFocus && _input.text.isNotEmpty ? Gaze.down : Gaze.ahead;
     // Thinking until the answer arrives, then its face, until you start typing the next message.
     final answer = _turns.lastOrNull?.answer;
     final mood = _input.text.isNotEmpty ? Mood.neutral : (answer?.mood ?? (_busy ? Mood.thinking : Mood.neutral));
 
-    return PopScope(
+    return CallbackShortcuts(
+      bindings: {const SingleActivator(LogicalKeyboardKey.escape): _close},
+      child: PopScope(
       child: Scaffold(
-        backgroundColor: C.cobalt,
+        backgroundColor: C.panel,
         body: Stack(
           children: [
+            // Nighttime: a small Duou peeks over a dark hill, so the chat itself stays dark.
+            if (C.night)
+              Positioned(
+                top: top + 58,
+                left: w / 2 - 85,
+                width: 170,
+                height: 120,
+                child: Mascot(gaze: gaze, mood: mood, eyeScale: 0.45, shadow: false),
+              ),
             Positioned(
-              top: top + 64,
-              left: -w * 0.22,
-              right: -w * 0.22,
+              // At night a wider, flatter hill, so the chat column stays on it right to its edges.
+              top: top + (C.night ? 120 : 64),
+              left: -w * (C.night ? 0.8 : 0.22),
+              right: -w * (C.night ? 0.8 : 0.22),
               bottom: 0,
               child: Hero(
                 tag: 'dome',
-                child: Mascot(gaze: gaze, mood: mood),
+                child: Mascot(gaze: gaze, mood: mood, blank: C.night),
               ),
             ),
             Column(
@@ -296,14 +316,16 @@ class _ChatScreenState extends State<ChatScreen> {
                     height: 56,
                     child: Row(
                       children: [
-                        Text('duou', style: display(28, color: Colors.white)),
+                        if (!widget.embedded) Text('duou', style: display(28, color: Colors.white)),
                         if (_s.where case final where?) ...[const SizedBox(width: 10), _WherePill(where)],
                         const Spacer(),
+                        if (!widget.embedded) ...[
                         _RoundButton(Icons.history_rounded, () {
                           Navigator.push(context, MaterialPageRoute(builder: (_) => const MemoryScreen()));
                         }),
                         const SizedBox(width: 8),
                         _RoundButton(Icons.close_rounded, _close),
+                        ],
                       ],
                     ),
                   ),
@@ -327,10 +349,11 @@ class _ChatScreenState extends State<ChatScreen> {
                       // Built lazily: a long chat only lays out the turns on screen.
                       builder: (context, box) => ListView.builder(
                         controller: _scroll,
-                        padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
+                        padding: EdgeInsets.fromLTRB(side, 16, side, 16),
                         itemCount: _turns.isEmpty ? 1 : _turns.length,
                         itemBuilder: (_, i) {
-                          if (_turns.isEmpty) return _empty();
+                          // An earlier chat still loading shows nothing, not the new-chat greeting.
+                          if (_turns.isEmpty) return _loading ? const SizedBox.shrink() : _empty();
                           final t = _turns[i];
                           // Each turn keeps its own key so its state never moves to another turn.
                           return ConstrainedBox(
@@ -344,8 +367,8 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 ),
                 Container(
-                  color: Colors.white,
-                  padding: EdgeInsets.fromLTRB(16, 6, 16, 10 + MediaQuery.paddingOf(context).bottom),
+                  color: C.surface,
+                  padding: EdgeInsets.fromLTRB(side - 8, 6, side - 8, 10 + MediaQuery.paddingOf(context).bottom),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -371,6 +394,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }
@@ -406,7 +430,7 @@ class _ChatScreenState extends State<ChatScreen> {
             child: Container(
               constraints: const BoxConstraints(maxWidth: 290),
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 color: C.cobalt,
                 borderRadius: BorderRadius.only(
                   topLeft: Radius.circular(22),
@@ -457,7 +481,7 @@ class _ChatScreenState extends State<ChatScreen> {
               color: const Color(0xFFFDECEE),
               child: Row(
                 children: [
-                  const Icon(Icons.error_outline_rounded, color: C.danger, size: 20),
+                  Icon(Icons.error_outline_rounded, color: C.danger, size: 20),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(error, style: body(15, weight: FontWeight.w600)),

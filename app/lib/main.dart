@@ -17,7 +17,7 @@ void main() {
     statusBarIconBrightness: Brightness.light,
     systemNavigationBarColor: Colors.transparent,
   ));
-  runApp(const DuouApp());
+  looks.load().whenComplete(() => runApp(const DuouApp()));
   // Lost the server, at launch or mid-use: the unreachable screen sits on top until it answers again.
   ai.reachable.addListener(() {
     if (!ai.reachable.value) navigator.currentState?.push(MaterialPageRoute(builder: (_) => const UnreachableScreen()));
@@ -37,11 +37,13 @@ class DuouApp extends StatelessWidget {
   const DuouApp({super.key});
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-        title: 'Duou',
-        debugShowCheckedModeBanner: false,
-        theme: duouTheme(),
-        navigatorKey: navigator,
-        home: const SplashScreen(),
+  Widget build(BuildContext context) => LookScope(
+        builder: (_) => MaterialApp(
+          title: 'Duou',
+          debugShowCheckedModeBanner: false,
+          theme: duouTheme(),
+          navigatorKey: navigator,
+          home: const SplashScreen(),
+        ),
       );
 }

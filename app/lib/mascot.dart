@@ -42,13 +42,16 @@ class _FaceTween extends Tween<_Face> {
 /// The white dome with eyes. Fills its whole box: the dome sits at the top,
 /// the rest is plain white, so a Hero between two boxes morphs it.
 class Mascot extends StatefulWidget {
-  const Mascot({super.key, this.gaze = Gaze.ahead, this.mood = Mood.neutral, this.eyeScale = 1, this.bob = false, this.shadow = true});
+  const Mascot({super.key, this.gaze = Gaze.ahead, this.mood = Mood.neutral, this.eyeScale = 1, this.bob = false, this.shadow = true, this.blank = false});
 
   final Gaze gaze;
   final Mood mood;
   final double eyeScale;
   final bool bob;
   final bool shadow;
+
+  /// Just the dome in [C.surface], no face: the hill Duou peeks over at night.
+  final bool blank;
 
   @override
   State<Mascot> createState() => _MascotState();
@@ -125,6 +128,7 @@ class _MascotState extends State<Mascot> with TickerProviderStateMixin {
               bob: widget.bob || _thinking ? Curves.easeInOut.transform(_bob.value) : 0,
               eyeScale: widget.eyeScale,
               shadow: widget.shadow,
+              blank: widget.blank,
             ),
           ),
         )),
@@ -142,11 +146,12 @@ class _MascotPainter extends CustomPainter {
     required this.bob,
     required this.eyeScale,
     required this.shadow,
+    this.blank = false,
   });
 
   final double blink, down, phase, bob, eyeScale;
   final _Face face;
-  final bool shadow;
+  final bool shadow, blank;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -160,7 +165,8 @@ class _MascotPainter extends CustomPainter {
       ..lineTo(0, size.height + 40)
       ..close();
     if (shadow) canvas.drawShadow(dome, C.navy, 18, false);
-    canvas.drawPath(dome, Paint()..color = Colors.white);
+    canvas.drawPath(dome, Paint()..color = blank ? C.surface : C.dome);
+    if (blank) return;
 
     // Thinking: eyes drift up and to the right, wandering a little.
     final drift = sin(phase * 2 * pi) * 2.5 * f.up;
@@ -233,6 +239,7 @@ class _MascotPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_MascotPainter o) =>
+      o.blank != blank ||
       o.blink != blink ||
       o.down != down ||
       o.face != face ||

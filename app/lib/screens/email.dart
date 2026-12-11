@@ -43,7 +43,7 @@ class _EmailSectionState extends State<EmailSection> {
                       title: '${a['label']}',
                       subtitle: a['last_error'] != null ? 'Can\'t check it: ${a['last_error']}' : '${a['address']}',
                       trailing: IconButton(
-                        icon: const Icon(Icons.delete_outline_rounded, color: C.muted),
+                        icon: Icon(Icons.delete_outline_rounded, color: C.muted),
                         onPressed: () => _delete('${a['label']}'),
                       ),
                     ),
@@ -67,7 +67,7 @@ class _EmailSectionState extends State<EmailSection> {
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: C.surface,
       builder: (_) => FieldsSheet(
         title: 'Add an email account',
         note:
@@ -91,7 +91,7 @@ class _EmailSectionState extends State<EmailSection> {
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: C.surface,
       builder: (_) => FieldsSheet(
         title: 'Change $label',
         note: 'Fill in only what changed. Anything left empty stays as it is. I\'ll sign in again to check it.',
@@ -111,7 +111,7 @@ class _EmailSectionState extends State<EmailSection> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        backgroundColor: Colors.white,
+        backgroundColor: C.surface,
         title: Text('Disconnect $label?', style: display(22)),
         content: Text('I\'ll stop checking it, and forget its app password.', style: body(15, color: C.body)),
         actions: [
@@ -140,7 +140,7 @@ class _EmailSectionState extends State<EmailSection> {
     final save = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: C.surface,
       builder: (s) => Padding(
         padding: EdgeInsets.fromLTRB(20, 20, 20, 20 + MediaQuery.viewInsetsOf(s).bottom),
         child: Column(

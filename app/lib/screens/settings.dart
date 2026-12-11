@@ -6,16 +6,21 @@ import 'package:share_plus/share_plus.dart';
 import '../ai/api.dart';
 import '../ai/blocks.dart';
 import '../components.dart';
+import '../desktop/sidebar.dart';
 import '../mascot.dart';
 import '../state.dart';
 import '../theme.dart';
 import 'header.dart';
 import 'memory.dart';
 import 'email.dart';
+import 'look.dart';
 import 'secrets.dart';
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
+  const SettingsScreen({super.key, this.embedded = false});
+
+  /// Inside the PC app's window, beside its sidebar: no back bar, and a readable column.
+  final bool embedded;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -41,7 +46,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final save = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: C.surface,
       builder: (s) => Padding(
         padding: EdgeInsets.fromLTRB(20, 20, 20, 20 + MediaQuery.viewInsetsOf(s).bottom),
         child: Column(
@@ -83,11 +88,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         listenable: app,
         builder: (context, _) {
           final s = app.settings;
+          final w = MediaQuery.sizeOf(context).width;
+          final side = w > 768 ? (w - 720) / 2 : 16.0; // a readable column on a wide window
           final brief = s['morning_brief'] as String?;
           final (quietFrom, quietTo) = (s['quiet_from'] as String?, s['quiet_to'] as String?);
           return Column(
             children: [
-              const NavBar(),
+              if (!widget.embedded) const NavBar(),
               Expanded(
                 child: ListView(
                   padding: EdgeInsets.zero,
@@ -98,7 +105,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       peek: Mascot(eyeScale: 0.55, shadow: false),
                     ),
                     Padding(
-                      padding: EdgeInsets.fromLTRB(16, 0, 16, 40 + MediaQuery.paddingOf(context).bottom), // clear of the navigation bar
+                      padding: EdgeInsets.fromLTRB(side, 0, side, 40 + MediaQuery.paddingOf(context).bottom), // clear of the navigation bar
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -124,6 +131,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               ),
                             ],
                           ),
+                          const LookSection(),
                           const SectionTitle('Personality', sub: 'How I talk to you.'),
                           SectionCard(
                             children: [
@@ -248,14 +256,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       IconButton(
                                         visualDensity: VisualDensity.compact,
                                         tooltip: 'Lower',
-                                        icon: const Icon(Icons.remove_rounded, size: 18, color: C.navy),
+                                        icon: Icon(Icons.remove_rounded, size: 18, color: C.ink),
                                         onPressed: () => _save(() => app.set({'spending_limit': (app.spendingLimit - 5).clamp(0, 1000)})),
                                       ),
                                       Text('€${app.spendingLimit}', style: body(15, weight: FontWeight.w700)),
                                       IconButton(
                                         visualDensity: VisualDensity.compact,
                                         tooltip: 'Raise',
-                                        icon: const Icon(Icons.add_rounded, size: 18, color: C.navy),
+                                        icon: Icon(Icons.add_rounded, size: 18, color: C.ink),
                                         onPressed: () => _save(() => app.set({'spending_limit': (app.spendingLimit + 5).clamp(0, 1000)})),
                                       ),
                                     ],
@@ -288,7 +296,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 title: 'On my mind',
                                 subtitle: '${app.threads.length} recent topics, kept about a month',
                                 trailing: chevron,
-                                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MemoryScreen())),
+                                onTap: () => widget.embedded
+                                    ? openDesktopMemory(context)
+                                    : Navigator.push(context, MaterialPageRoute(builder: (_) => const MemoryScreen())),
                               ),
                               RowTile(
                                 title: 'Learn from my messages',
@@ -387,7 +397,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        backgroundColor: Colors.white,
+        backgroundColor: C.surface,
         title: Text('Delete your account?', style: display(22)),
         content: Text(
           'I\'ll forget every fact, topic, chat and reminder, and sign you out. This can\'t be undone. '
@@ -487,7 +497,7 @@ class _SubscriptionUsageState extends State<_SubscriptionUsage> {
                                 ),
                                 Text(
                                   '${pct.round()}%',
-                                  style: body(15, weight: FontWeight.w700, color: pct >= 90 ? C.danger : C.navy),
+                                  style: body(15, weight: FontWeight.w700, color: pct >= 90 ? C.danger : C.ink),
                                 ),
                               ],
                             ),

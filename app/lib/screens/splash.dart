@@ -54,7 +54,7 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
   // Laid out on the design's 390 x 844 frame, stretched to the screen.
   @override
   Widget build(BuildContext context) => Scaffold(
-        backgroundColor: C.cobalt,
+        backgroundColor: C.panel,
         body: LayoutBuilder(builder: (context, box) {
           final x = box.maxWidth / 390, y = box.maxHeight / 844;
           Widget circle(double l, double t, double d, Color c) => Positioned(
