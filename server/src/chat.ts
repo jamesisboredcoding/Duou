@@ -13,7 +13,7 @@ import { watcherLines, watchTool } from "./watch.ts";
 import { secretsVault, slug } from "./secrets.ts";
 import { fill, locationVault, mergeVaults, scrub, type Vault } from "./vault.ts";
 
-import { computerAgent, describe, devicesTool, parseDevice, pcBash, releaseComputers, startComputer, whereText, type Device } from "./link.ts";
+import { computerAgent, computerTool, describe, devicesTool, parseDevice, pcBash, releaseComputers, startComputer, whereText, type Device } from "./link.ts";
 
 export type Send = (event: Record<string, unknown>) => void;
 type Msg = Anthropic.Beta.BetaMessageParam;
@@ -456,6 +456,29 @@ async function runTool(
         const rule = prefs.permissions["Use my computer"] ?? "ask_first";
         const started = await startComputer(user.id, chatId, str(input.session) || undefined, rule, (t, d) => askPhone(user.id, chatId, call.id, t, d, send, signal), task, step);
         if ("error" in started) return { text: started.error!, error: true };
+        // The owner's subscription: Claude Code runs the loop itself, with only the computer tool.
+        if (prefs.computer === "my_claude" && user.owner) {
+          let image: Image | undefined, calls = 0;
+          const screen = started.image ? [{ name: "screen.jpg", media_type: started.image.media_type, data: started.image.data }] : [];
+          const r = await cliTurn({
+            model: DEFAULT_MODEL,
+            session: null,
+            system: COMPUTER_SYSTEM,
+            tools: ownTools([COMPUTER]),
+            prompt: `Task: ${task}${screen.length ? "\n\nThe screen now is attached: look with view_photo first." : "\n\nTake a screenshot to see the screen."}`,
+            photos: screen,
+            step,
+            exec: async (c) => {
+              if (stopped.has(chatId)) return { id: c.id, text: "The user stopped this chat. Stop now.", error: true };
+              if (++calls > 80) return { id: c.id, text: "That's the most steps one computer task gets. Stop and report.", error: true };
+              const res = await computerTool(user.id, chatId, (c.input ?? {}) as Record<string, unknown>, step);
+              image = res.image ?? image;
+              return { id: c.id, ...res };
+            },
+          });
+          recordSpend(user.id, "claude_subscription", "computer", r.cents);
+          return { text: r.text || "It finished without a report.", error: false, image };
+        }
         // The user's pick in Settings drives it; GPT only when the server has it.
         const gptDrives = prefs.computer === "openai" && OPENAI_MODEL !== "";
         const screen = started.image ? [{ name: "screen.jpg", media_type: started.image.media_type, data: started.image.data }] : [];

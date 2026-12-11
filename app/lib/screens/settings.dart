@@ -167,7 +167,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 child: _BrainChoice(
                                   value: app.brain,
                                   options: [
-                                    ('claude_api', 'Claude'),
+                                    ('claude_api', 'Claude API'),
                                     if (app.owner) ('claude_subscription', 'My Claude'),
                                     if (app.gpt) ('openai', 'GPT'),
                                   ],
@@ -185,7 +185,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     const SizedBox(height: 8),
                                     _BrainChoice(
                                       value: app.computer,
-                                      options: [('claude', 'Claude'), if (app.gpt) ('openai', 'GPT')],
+                                      options: [('claude', 'Claude API'), if (app.owner) ('my_claude', 'My Claude'), if (app.gpt) ('openai', 'GPT')],
                                       onChanged: (v) => _save(() => app.set({'computer': v})),
                                     ),
                                   ],

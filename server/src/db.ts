@@ -22,7 +22,7 @@ export interface Settings {
   /** What runs the chats. claude_subscription is the owner's own Claude login through Claude Code. */
   brain: (typeof BRAINS)[number];
   /** What drives the computer when Duou uses the user's PC: it sees their screen, so it's their pick. */
-  computer: "claude" | "openai";
+  computer: "claude" | "my_claude" | "openai"; // my_claude: the owner's subscription
   /** Owner only, for the whole server: who does the small background jobs. */
   /** sensitive: whatever reads email and other private content, in chats and in the inbox watcher. */
   /** my_claude runs the owner's own jobs on their subscription; everyone else's go to the Claude API. */
@@ -186,7 +186,7 @@ export function mergeSettings(current: Settings, patch: Record<string, unknown>)
       continue;
     }
     if (k === "computer") {
-      if (v === "claude" || v === "openai") out[k] = v;
+      if (v === "claude" || v === "my_claude" || v === "openai") out[k] = v;
       continue;
     }
     if (k === "brain") {

@@ -10,7 +10,7 @@ import { OWN_TOOLS, SYSTEM_PROMPT, type Call, type ToolResult } from "./agent.ts
 
 type Exec = (call: Call) => Promise<ToolResult>;
 type Photo = { name: string; media_type: string; data: string };
-const turns = new Map<string, { exec: Exec; photos: Photo[] }>();
+const turns = new Map<string, { exec: Exec; photos: Photo[]; tools: typeof OWN_TOOLS }>();
 // Claude Code here only takes text, so photos reach it as an MCP tool result, which can hold images.
 const VIEW_PHOTO = {
   name: "view_photo",
@@ -24,10 +24,10 @@ mkdirSync(CWD, { recursive: true });
 const claude = new Claude({ cwd: CWD, restricted: true, minimal: true, claudePath: new URL("../bin/claude-login", import.meta.url).pathname });
 
 /** One turn on Claude Code. Returns its session, to resume next time, and its final text. */
-export async function cliTurn(o: { model: string; session: string | null; prompt: string; exec: Exec; step: (label: string) => void; photos?: Photo[] }) {
+export async function cliTurn(o: { model: string; session: string | null; prompt: string; exec: Exec; step: (label: string) => void; photos?: Photo[]; system?: string; tools?: typeof OWN_TOOLS }) {
   const token = randomBytes(24).toString("hex");
   const photos = o.photos ?? [];
-  turns.set(token, { exec: o.exec, photos });
+  turns.set(token, { exec: o.exec, photos, tools: o.tools ?? OWN_TOOLS });
   const prompt = photos.length
     ? `${o.prompt}\n\nAttached photos (look with view_photo before answering):\n${photos.map((p, i) => `${i + 1}. ${p.name}`).join("\n")}`
     : o.prompt;
@@ -36,7 +36,7 @@ export async function cliTurn(o: { model: string; session: string | null; prompt
     let result: { is_error?: boolean; result?: string; session_id?: string; total_cost_usd?: number } | undefined;
     for await (const e of claude.messages.stream({
       model: o.model,
-      system: SYSTEM_PROMPT,
+      system: o.system ?? SYSTEM_PROMPT,
       prompt,
       session_id: o.session ?? undefined,
       mcp_config: JSON.stringify({ mcpServers: { duou: { type: "http", url } } }),
@@ -75,7 +75,7 @@ export async function mcp(token: string, msg: Record<string, unknown>): Promise<
     case "ping":
       return ok({});
     case "tools/list":
-      return ok({ tools: [...OWN_TOOLS, ...(turn.photos.length ? [VIEW_PHOTO] : [])].map((t) => ({ name: t.name, description: t.description, inputSchema: t.schema })) });
+      return ok({ tools: [...turn.tools, ...(turn.photos.length ? [VIEW_PHOTO] : [])].map((t) => ({ name: t.name, description: t.description, inputSchema: t.schema })) });
     case "tools/call": {
       if (params.name === VIEW_PHOTO.name) {
         const p = turn.photos[Number((params.arguments as { n?: number } | undefined)?.n) - 1];
