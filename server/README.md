@@ -19,6 +19,9 @@ docker compose logs -f server     # watch it
 For My Claude, log in once inside the server container (the login is kept in the `duou-claude` volume):
 `docker compose exec server bin/claude-login auth login`.
 
+Forgot a password? Set a new one for any account with `docker compose exec server bin/set-password you@example.com`.
+It asks for the password twice and signs that account out on its phones.
+
 The server container gets the host's Docker socket so it can `docker exec` into the sandbox: treat it like root on
 this machine. To work on the server outside Docker instead: `docker compose up -d db sandbox`, then `npm install`
 and `npm start` (set `DATABASE_URL` to `127.0.0.1:5433` as in `.env.example`).
