@@ -1,4 +1,6 @@
 #!/bin/sh
 # "My Claude" must run on the Claude login, never on the server's API key, which the CLI would otherwise prefer.
 unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
+# A computer task is one long tool call.
+export MCP_TOOL_TIMEOUT=3600000
 exec claude "$@"

@@ -155,7 +155,20 @@ const route = async (req: IncomingMessage, res: ServerResponse) => {
   const mcpPath = url.pathname.match(/^\/mcp\/([0-9a-f]{48})$/);
   if (mcpPath) {
     if (method !== "POST") return json(res, 405, { error: "POST only" });
-    const r = await mcp(mcpPath[1]!, await readJson(req));
+    const msg = await readJson(req);
+    // A tool call can outlast a computer task: stream it, pinging, so Claude Code's fetch never waits 5 minutes for headers.
+    if (msg.method === "tools/call" && String(req.headers.accept).includes("text/event-stream")) {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+      const ping = setInterval(() => res.write(": ping\n\n"), 20_000);
+      try {
+        const r = await mcp(mcpPath[1]!, msg);
+        res.end(r.body === undefined ? "" : `event: message\ndata: ${JSON.stringify(r.body)}\n\n`);
+      } finally {
+        clearInterval(ping);
+      }
+      return;
+    }
+    const r = await mcp(mcpPath[1]!, msg);
     return r.body === undefined ? void res.writeHead(r.status).end() : json(res, r.status, r.body);
   }
 
