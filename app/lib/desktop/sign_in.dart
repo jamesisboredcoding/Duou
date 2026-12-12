@@ -51,7 +51,7 @@ class _DesktopSignInState extends State<DesktopSignIn> {
 
   InputDecoration _field(String hint) => InputDecoration(
     hintText: hint,
-    hintStyle: body(16, weight: FontWeight.w500, color: C.placeholder),
+    hintStyle: body(16, weight: FontWeight.w500, color: const Color(0xFF7D88C7)), // the fields stay white at night
     filled: true,
     fillColor: Colors.white,
     contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
@@ -104,7 +104,8 @@ class _DesktopSignInState extends State<DesktopSignIn> {
                         keyboardType: TextInputType.emailAddress,
                         autofillHints: const [AutofillHints.email],
                         textInputAction: TextInputAction.next,
-                        style: body(16, weight: FontWeight.w500),
+                        style: body(16, weight: FontWeight.w500, color: C.navy),
+                        cursorColor: C.navy,
                         decoration: _field('Email'),
                       ),
                       const SizedBox(height: 12),
@@ -113,7 +114,8 @@ class _DesktopSignInState extends State<DesktopSignIn> {
                         obscureText: true,
                         autofillHints: [_create ? AutofillHints.newPassword : AutofillHints.password],
                         onSubmitted: (_) => _go(),
-                        style: body(16, weight: FontWeight.w500),
+                        style: body(16, weight: FontWeight.w500, color: C.navy),
+                        cursorColor: C.navy,
                         decoration: _field(_create ? 'Password, at least 10 characters' : 'Password'),
                       ),
                       const SizedBox(height: 18),
