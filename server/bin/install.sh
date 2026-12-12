@@ -69,7 +69,10 @@ install_phone() {
   fi
   say "On your Android phone, open this link and install the file it downloads:"
   echo "    $url"
-  command -v qrencode >/dev/null && qrencode -t ansiutf8 "$url" || true
+  say "Or scan it with the phone's camera:"
+  cat <<'QR'
+__QR__
+QR
 }
 
 if [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ]; then

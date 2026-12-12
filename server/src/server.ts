@@ -3,6 +3,7 @@ import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
+import QRCode from "qrcode";
 import { brief } from "./brief.ts";
 import { decide, Forbidden, isBusy, phoneDone, runTurn, stopTurn, waiting, type TurnRequest } from "./chat.ts";
 import { checkPassword, checkSignup, failed, hashPassword, hashToken, lockedOut, newToken } from "./auth.ts";
@@ -162,7 +163,9 @@ const route = async (req: IncomingMessage, res: ServerResponse) => {
     const host = String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "");
     if (!/^[\w.:-]+$/.test(host)) return json(res, 400, { error: "bad host" });
     const proto = req.headers["x-forwarded-proto"] === "http" || /^(localhost|127\.|192\.168\.)/.test(host) ? "http" : "https";
-    const script = (await readFile(new URL("../bin/install.sh", import.meta.url), "utf8")).replaceAll("__SERVER__", `${proto}://${host}`);
+    // The phone app's link as a QR code to scan, drawn here so the PC needs nothing extra.
+    const qr = await QRCode.toString(`${proto}://${host}/download/duou.apk`, { type: "terminal", small: true });
+    const script = (await readFile(new URL("../bin/install.sh", import.meta.url), "utf8")).replaceAll("__SERVER__", `${proto}://${host}`).replace("__QR__", qr.trimEnd());
     return void res.writeHead(200, { "content-type": "text/x-shellscript; charset=utf-8" }).end(script);
   }
   const download = url.pathname.match(/^\/download\/(duou-linux-x64\.tar\.gz|duou\.apk|version)$/);
