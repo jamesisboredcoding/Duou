@@ -12,7 +12,8 @@ trap 'rm -rf "$tmp"' EXIT
 say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 ask() { # ask "question" default(y/n): reads the terminal even when piped from curl
   local a hint=$([ "$2" = y ] && echo "Y/n" || echo "y/N")
-  if [ -r /dev/tty ]; then read -rp "$1 [$hint] " a </dev/tty 2>/dev/null || a=""; else a=""; fi
+  # The question goes to the terminal itself: read -p would print it to stderr, and stdout may be piped.
+  if { printf "%s [%s] " "$1" "$hint" >/dev/tty; } 2>/dev/null; then read -r a </dev/tty || a=""; else a=""; fi
   a=${a:-$2}; [[ $a =~ ^[Yy] ]]
 }
 
