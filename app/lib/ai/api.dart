@@ -374,6 +374,29 @@ class DuouApi {
   void _onLink(Map<String, dynamic> e) {
     if (e['type'] == 'hello') linkSession = e['session'] as String?;
     if (e['type'] == 'command') unawaited(_command(e));
+    if (e['type'] == 'notify' && !isPhone && Platform.isLinux) unawaited(_notify(e));
+  }
+
+  /// Set by the PC app: what clicking a notification opens.
+  void Function(Map<String, dynamic> data)? onNotificationTap;
+
+  /// A notification on the PC's desktop, through notify-send (the phone gets its own through Firebase).
+  Future<void> _notify(Map<String, dynamic> e) async {
+    final icon = '${File(Platform.resolvedExecutable).parent.path}/data/icon.png';
+    // The body may be shown as markup.
+    String plain(Object? s) => '${s ?? ''}'.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    try {
+      final r = await Process.run('notify-send', [
+        '--app-name=Duou',
+        if (File(icon).existsSync()) '--icon=$icon',
+        '--action=default=Open',
+        plain(e['title']),
+        plain(e['body']),
+      ]);
+      if ('${r.stdout}'.trim() == 'default') onNotificationTap?.call(e);
+    } on ProcessException {
+      // no notify-send on this desktop: nothing to show it with
+    }
   }
 
   Remote? _remote;

@@ -73,6 +73,11 @@ export function openLink(req: IncomingMessage, res: ServerResponse, userId: stri
   });
 }
 
+/** A notification for the user's PC apps (phones get theirs through Firebase). */
+export function pcNotify(userId: string, n: Record<string, string>) {
+  for (const s of online(userId)) if (s.device.kind === "pc") s.send({ type: "notify", ...n });
+}
+
 /** The user's apps with Duou open right now. */
 export function online(userId: string) {
   return [...sessions.values()].filter((s) => s.userId === userId);

@@ -1,6 +1,7 @@
 // Push notifications through Firebase Cloud Messaging (free). Off until firebase-service-account.json exists.
 import { createSign } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { pcNotify } from "./link.ts";
 import { inQuietHours, settings, sql } from "./db.ts";
 
 interface ServiceAccount {
@@ -62,13 +63,14 @@ export async function notify(
   opts: { urgent?: boolean } = {},
 ) {
   const sa = account;
-  if (!sa) return;
   try {
     const [s, [u]] = await Promise.all([
       settings(userId),
       sql()<{ tz_offset_min: number | null }[]>`select tz_offset_min from users where id = ${userId}`,
     ]);
     if (!opts.urgent && (s.paused || inQuietHours(s, u?.tz_offset_min ?? null))) return;
+    pcNotify(userId, { ...data, title, body: body.slice(0, 240) }); // PC apps get it over their link, no Firebase needed
+    if (!sa) return;
     const channel_id = s.sounds ? "duou" : "duou_quiet"; // both made by the app's MainActivity
     const tokens = (await sql()<{ token: string }[]>`select token from devices where user_id = ${userId}`).map((d) => d.token);
     if (!tokens.length) return;
