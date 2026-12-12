@@ -72,7 +72,7 @@ Each account picks what runs its chats in **Settings → Brain**, and separately
 You need Docker and an [Anthropic API key](https://console.anthropic.com/).
 
 ```sh
-git clone <this repo> duou && cd duou/server
+git clone https://github.com/jamfoxen/Duou.git duou && cd duou/server
 cp .env.example .env              # your API key, a database password, your email
 docker compose up -d --build      # the server, Postgres and the sandbox
 ```
