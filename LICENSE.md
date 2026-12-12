@@ -1,4 +1,4 @@
-Required Notice: Copyright (c) 2026 James (https://github.com/jamesisboredcoding/Duou)
+Required Notice: Copyright (c) 2026 James (https://github.com/jamfoxen/Duou)
 
 # PolyForm Noncommercial License 1.0.0
 
