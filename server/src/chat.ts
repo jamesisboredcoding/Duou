@@ -14,7 +14,7 @@ import { secretFields, secretsVault, slug } from "./secrets.ts";
 import { logIn } from "./login.ts";
 import { fill, locationVault, mergeVaults, scrub, type Vault } from "./vault.ts";
 
-import { computerAgent, computerTool, describe, devicesTool, parseDevice, pcBash, releaseComputers, startComputer, whereText, type Device } from "./link.ts";
+import { computerAgent, computerTool, describe, pcOpen, devicesTool, parseDevice, pcBash, releaseComputers, startComputer, whereText, type Device } from "./link.ts";
 
 export type Send = (event: Record<string, unknown>) => void;
 type Msg = Anthropic.Beta.BetaMessageParam;
@@ -461,6 +461,11 @@ async function runTool(
       }
       case "devices":
         return devicesTool(user.id);
+      case "open_on_pc": {
+        const rule = (await settings(user.id)).permissions["Open apps and links on my PC"] ?? "just_do_it";
+        step(`Opening ${clip([str(input.app), str(input.target)].filter(Boolean).join(" with "), 40)} on your PC`);
+        return await pcOpen(user.id, chatId, { app: str(input.app) || undefined, target: str(input.target) || undefined }, rule, (t, d) => askPhone(user.id, chatId, call.id, t, d, send, signal));
+      }
       case "log_in": {
         const label = str(input.login).trim();
         const login = (await secretFields(user.id, "passwords", label)) ?? (await secretFields(user.id, "passwords", slug(label)));

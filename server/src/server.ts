@@ -1,5 +1,8 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { createReadStream } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { join } from "node:path";
 import { brief } from "./brief.ts";
 import { decide, Forbidden, isBusy, phoneDone, runTurn, stopTurn, waiting, type TurnRequest } from "./chat.ts";
 import { checkPassword, checkSignup, failed, hashPassword, hashToken, lockedOut, newToken } from "./auth.ts";
@@ -147,10 +150,29 @@ async function signIn(res: ServerResponse, userId: string) {
   return json(res, 200, { token });
 }
 
+// app/build.sh release puts the builds here (server/downloads, mounted into the container).
+const DOWNLOADS = process.env.DUOU_DOWNLOADS ?? new URL("../downloads", import.meta.url).pathname;
+
 const route = async (req: IncomingMessage, res: ServerResponse) => {
   const { method } = req;
   const url = new URL(req.url ?? "/", "http://x");
   if (method === "GET" && url.pathname === "/health") return json(res, 200, { ok: true });
+  // The installer and the app builds it fetches: public, like any app download. `curl -fsSL <server>/install.sh | bash`
+  if (method === "GET" && url.pathname === "/install.sh") {
+    const host = String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "");
+    if (!/^[\w.:-]+$/.test(host)) return json(res, 400, { error: "bad host" });
+    const proto = req.headers["x-forwarded-proto"] === "http" || /^(localhost|127\.|192\.168\.)/.test(host) ? "http" : "https";
+    const script = (await readFile(new URL("../bin/install.sh", import.meta.url), "utf8")).replaceAll("__SERVER__", `${proto}://${host}`);
+    return void res.writeHead(200, { "content-type": "text/x-shellscript; charset=utf-8" }).end(script);
+  }
+  const download = url.pathname.match(/^\/download\/(duou-linux-x64\.tar\.gz|duou\.apk|version)$/);
+  if (method === "GET" && download) {
+    const file = join(DOWNLOADS, download[1]!);
+    const size = await stat(file).then((s) => s.size).catch(() => -1);
+    if (size < 0) return json(res, 404, { error: "Not released yet: run app/build.sh release" });
+    res.writeHead(200, { "content-type": download[1] === "version" ? "text/plain" : "application/octet-stream", "content-length": size });
+    return void createReadStream(file).pipe(res);
+  }
   // Claude Code calling Duou's tools mid-turn; the random token in the path is the turn's own key.
   const mcpPath = url.pathname.match(/^\/mcp\/([0-9a-f]{48})$/);
   if (mcpPath) {
@@ -284,8 +306,10 @@ const route = async (req: IncomingMessage, res: ServerResponse) => {
   if (method === "PATCH" && url.pathname === "/threads") {
     const b = await readJson(req);
     const chatId = str(b.chat_id);
-    if (!chatId || typeof b.kept !== "boolean") return json(res, 400, { error: "chat_id and kept are required" });
-    await sql()`update threads set kept = ${b.kept} where chat_id = ${chatId} and user_id = ${user.id}`;
+    if (!chatId || (typeof b.kept !== "boolean" && b.done !== true)) return json(res, 400, { error: "chat_id and kept or done are required" });
+    // done: the user wrapped it up themselves, so it stops being a loose end on Home and in On my mind.
+    if (b.done === true) await sql()`update threads set loose_end = null where chat_id = ${chatId} and user_id = ${user.id}`;
+    else await sql()`update threads set kept = ${b.kept as boolean} where chat_id = ${chatId} and user_id = ${user.id}`;
     return json(res, 200, { ok: true });
   }
 

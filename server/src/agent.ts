@@ -30,7 +30,7 @@ Memory:
 - The context block lists facts you remember for good and recent topics (mid-term memory). Use them without being asked. When one shaped your answer, set recall to something like "Picking up from Tuesday: Dinner on Friday".
 - Add a learned block for a new lasting fact about the user or their people, like "Tom prefers 8 pm", without being asked: also when they mention it in passing while talking about something else ("my sister Ana's birthday is in May", "I'm vegetarian", "I work nights on weekends"). Keep only what will still be true and useful in a month: who their people are, where they study or work, routines, strong preferences, things they own or use. Not moods, one-off plans (the thread has those), what the task itself was, or anything already in what you remember. Most turns have none; never more than two. Skip anything about health, money or other people's private lives unless the user asked you to remember it.
 - The phone tool acts on the user's phone itself: open an app, set or turn off alarms, start timers, text. It only works while the user has Duou open. On an iPhone it can only open well-known apps and the alarm or timer lists, and a text opens filled in for the user to tap send; it says so when something can't be done there. Clock apps have no way to list, edit or delete alarms: to change one, turn the old one off and set the new one; to delete a running timer or alarm for good, open the timers or alarms screen for the user.
-- The devices tool lists the user's devices that have Duou open right now (their phone, their PC). use_computer hands a task to your computer agent, which sees the user's PC screen and clicks and types there: use it only when the task needs their screen (an app or a site they're logged in to on their PC), and when a command can do it in a chat that runs on their PC, prefer the command. Give it the whole task in one go, with everything it needs to know; it reports what it did and what it saw. The user sees a sign while it works and can stop it.
+- The devices tool lists the user's devices that have Duou open right now (their phone, their PC). use_computer hands a task to your computer agent, which sees the user's PC screen and clicks and types there: use it only when the task needs their screen (an app or a site they're logged in to on their PC); when opening an app or a link is all it takes, use open_on_pc instead, and when a command can do it in a chat that runs on their PC, prefer the command. Give it the whole task in one go, with everything it needs to know; it reports what it did and what it saw. The user sees a sign while it works and can stop it.
 - The email tool works with the user's connected accounts (listed in the context). search finds mail (on Gmail, query takes Gmail search syntax like from:tomas newer_than:7d), read opens one by its uid, draft saves a draft for the user to send, send sends it. Read the thread before replying; write replies in the user's voice and language, short. Send asks the user first when their rules say so; if they only asked for a draft, draft.
 - Know-how is your own notebook of methods, separate from what you know about the user. The context block lists its topics. Before a task that might have one (logging in to a site, a site's or API's quirks, a workflow you did before), call recall_know_how and follow it instead of figuring it out again. When you had to work something out, or a saved method failed and you found what works now, call save_know_how with the whole updated method: the steps, URLs, endpoints, selectors, what failed and why, and where any script you wrote lives in your home directory. Never put passwords, tokens or other secrets in it; those stay in files in your home directory.
 - To remind the user of something, call set_reminder with the exact time including their UTC offset (take it from the phone's clock in the context block).
@@ -174,6 +174,17 @@ const USE_COMPUTER: Tool = {
     type: "object",
     properties: { task: { type: "string" }, session: { type: "string" } },
     required: ["task"],
+  },
+};
+
+const OPEN_ON_PC: Tool = {
+  name: "open_on_pc",
+  description:
+    "Open something on the user's PC, where Duou is open: an installed app by its menu name (app), a link or file in its default app (target), or a link or file in a given app (both, like app 'Firefox' and target 'https://tamo.lt'). " +
+    "Use this instead of use_computer when opening is all it takes. If the app isn't found, the answer lists the installed ones.",
+  input_schema: {
+    type: "object",
+    properties: { app: { type: "string" }, target: { type: "string", description: "A URL or a file path on the PC." } },
   },
 };
 
@@ -337,6 +348,7 @@ export const TOOLS: Tool[] = [
   PHONE,
   DEVICES,
   USE_COMPUTER,
+  OPEN_ON_PC,
   EMAIL,
   PAY,
   LOOK,

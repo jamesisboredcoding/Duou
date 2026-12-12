@@ -50,7 +50,7 @@ Each sentence may offer one thing Duou can do next:
 - chat_id: the chat it continues, copied from the data, or empty string.
 Important new email (mail) is worth a sentence when it needs the user, with a chip like "draft a reply" whose prompt names the sender and subject.
 What the user's watchers and scheduled tasks found (alerts) is worth a sentence when it's something to act on, like a price drop or a release.
-Mention reminders as plain facts ("I'll remind you about X at 14:27"), usually without a chip. Calm, plain words, sentence case, no emoji, no exclamation marks.`;
+Mention reminders as plain facts ("I'll remind you about X at 14:27"), usually without a chip. Only the reminders list holds reminders still to come: a reminder or time written in a topic's summary or loose end is old news once local_now is past it, so never call it upcoming or "today"; say "today" only for dates equal to local_now's date. Calm, plain words, sentence case, no emoji, no exclamation marks.`;
 
 export function briefKey(input: BriefInput) {
   return createHash("sha256").update(JSON.stringify(input)).digest("hex");

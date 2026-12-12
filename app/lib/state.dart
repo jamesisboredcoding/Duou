@@ -116,6 +116,12 @@ class AppState extends ChangeNotifier {
     await load();
   }
 
+  /// Marks a still-open topic done by hand: it moves to Wrapped up and Home stops bringing it up.
+  Future<void> done(MemoryThread t) async {
+    await ai.doneThread(t.chatId);
+    await load();
+  }
+
   /// Deletes the chat behind a topic, with its turns; the Home brief drops it on its next load.
   Future<void> deleteThread(String chatId) async {
     await ai.deleteChat(chatId);

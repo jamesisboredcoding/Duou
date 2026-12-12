@@ -117,6 +117,12 @@ class MainActivity : FlutterActivity() {
         val minute = int("minute")
         when (a["action"]) {
             "open_app" -> return openApp(a["app"] as? String ?: "")
+            "open_url" -> {
+                val url = a["url"] as? String ?: ""
+                require(url.startsWith("https://") || url.startsWith("http://")) { "Only web links open" }
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return "Opened."
+            }
             "set_alarm" -> {
                 require(hour in 0..23 && minute in 0..59) { "hour 0-23 and minute 0-59 are required" }
                 val days = (a["days"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }?.filter { it in 1..7 }

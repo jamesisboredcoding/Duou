@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'phone.dart';
 import 'ai/blocks.dart';
 import 'state.dart';
 import 'theme.dart';
@@ -652,7 +653,9 @@ class SourcePill extends StatelessWidget {
   final String letter, name, meta;
 
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) {
+    final url = sourceUrl(name, meta);
+    final pill = Container(
         padding: const EdgeInsets.fromLTRB(5, 5, 10, 5),
         decoration: BoxDecoration(color: C.bg, borderRadius: BorderRadius.circular(12)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -668,6 +671,12 @@ class SourcePill extends StatelessWidget {
           Flexible(child: Text(meta, style: body(12, color: C.muted), maxLines: 1, overflow: TextOverflow.ellipsis)),
         ]),
       );
+    if (url == null) return pill;
+    return Tooltip(
+      message: url,
+      child: MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(onTap: () => openLink(url), child: pill)),
+    );
+  }
 }
 
 class DSwitch extends StatelessWidget {
@@ -722,9 +731,9 @@ class PermissionChoice extends StatelessWidget {
 }
 
 class ThreadCard extends StatelessWidget {
-  const ThreadCard(this.t, {super.key, this.onKeep, this.onTap, this.onLongPress});
+  const ThreadCard(this.t, {super.key, this.onKeep, this.onDone, this.onTap, this.onLongPress});
   final MemoryThread t;
-  final VoidCallback? onKeep, onTap, onLongPress;
+  final VoidCallback? onKeep, onDone, onTap, onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -750,7 +759,8 @@ class ThreadCard extends StatelessWidget {
             Text(t.summary, style: body(14, color: fading ? C.faint : C.body)),
             const SizedBox(height: 8),
             switch (t.status) {
-              ThreadStatus.open => Container(
+              ThreadStatus.open => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Flexible(child: Container(
                   padding: const EdgeInsets.fromLTRB(8, 5, 10, 5),
                   decoration: BoxDecoration(color: C.paleYellow, borderRadius: BorderRadius.circular(10)),
                   child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -762,7 +772,23 @@ class ThreadCard extends StatelessWidget {
                     const SizedBox(width: 6),
                     Flexible(child: Text(t.note, style: body(12, weight: FontWeight.w700, color: C.amberText))),
                   ]),
-                ),
+                )),
+                if (onDone != null) ...[
+                  const SizedBox(width: 10),
+                  Tooltip(
+                    message: 'Mark it done',
+                    child: GestureDetector(
+                      onTap: onDone,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text('Done',
+                            style: body(13, weight: FontWeight.w700, color: C.cobalt)
+                                .copyWith(decoration: TextDecoration.underline, decorationColor: C.cobalt)),
+                      ),
+                    ),
+                  ),
+                ],
+              ]),
               ThreadStatus.wrapped => Row(children: [
                   Icon(Icons.check_rounded, size: 15, color: C.cobalt),
                   const SizedBox(width: 5),

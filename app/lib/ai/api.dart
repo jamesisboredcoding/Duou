@@ -232,6 +232,7 @@ class DuouApi {
   Future<void> deleteMail(String label) => _call('DELETE', '/mail', {'label': label});
   Future<void> deleteChat(String chatId) => _call('DELETE', '/chats/$chatId');
   Future<void> keepThread(String chatId) => _call('PATCH', '/threads', {'chat_id': chatId, 'kept': true});
+  Future<void> doneThread(String chatId) => _call('PATCH', '/threads', {'chat_id': chatId, 'done': true});
   Future<String> export() async => const JsonEncoder.withIndent('  ').convert(await _call('GET', '/export'));
   Future<void> deleteAccount() async {
     await _call('DELETE', '/account');
@@ -390,6 +391,8 @@ class DuouApi {
           (text, jpeg) = await _act(_remote!, e);
         case 'bash' when !isPhone && !Platform.isWindows:
           text = await _bash('${e['command']}', (e['timeout'] as num?)?.toInt() ?? 120);
+        case 'open' when !isPhone && Platform.isLinux:
+          text = await _open('${e['app'] ?? ''}'.trim(), '${e['target'] ?? ''}'.trim());
         case 'stop_computer_use':
           computerUse.value = false;
           await _remote?.stop();
@@ -401,6 +404,39 @@ class DuouApi {
       (ok, text) = (false, '$x');
     }
     _call('POST', '/link/result', {'id': e['id'], 'ok': ok, 'text': text, 'jpeg': ?jpeg}).ignore();
+  }
+
+  /// Opens an installed app (by its name, as in the app menu), with a link or file in it if [target] is given,
+  /// or just [target] in its default app. Through gio, so it starts as if picked from the menu.
+  static Future<String> _open(String app, String target) async {
+    if (app.isEmpty) {
+      if (target.isEmpty) throw const FormatException('Give an app, a link or a file to open.');
+      await Process.start('xdg-open', [target], mode: ProcessStartMode.detached);
+      return 'Opened $target.';
+    }
+    final home = Platform.environment['HOME'] ?? '';
+    final dirs = ['$home/.local/share/applications', '$home/.local/share/flatpak/exports/share/applications',
+        '/var/lib/flatpak/exports/share/applications', '/usr/local/share/applications', '/usr/share/applications'];
+    final apps = <String, String>{}; // menu name -> .desktop file; the first found wins, like the menu
+    for (final d in dirs) {
+      final dir = Directory(d);
+      if (!dir.existsSync()) continue;
+      for (final f in dir.listSync().whereType<File>().where((f) => f.path.endsWith('.desktop'))) {
+        final lines = f.readAsLinesSync();
+        if (lines.any((l) => l == 'NoDisplay=true' || l == 'Hidden=true')) continue;
+        final name = lines.firstWhere((l) => l.startsWith('Name='), orElse: () => '').replaceFirst('Name=', '');
+        if (name.isNotEmpty) apps.putIfAbsent(name, () => f.path);
+      }
+    }
+    final want = app.toLowerCase();
+    final hit = apps.entries.where((a) => a.key.toLowerCase() == want).firstOrNull ??
+        apps.entries.where((a) => a.key.toLowerCase().contains(want) || a.value.toLowerCase().contains(want)).firstOrNull;
+    if (hit == null) {
+      final names = apps.keys.toList()..sort();
+      return 'No app called "$app". Installed: ${names.join(', ')}';
+    }
+    await Process.start('gio', ['launch', hit.value, if (target.isNotEmpty) target], mode: ProcessStartMode.detached);
+    return 'Opened ${hit.key}${target.isEmpty ? '' : ' with $target'}.';
   }
 
   /// A command Duou runs on this PC, as the user, from their home folder: "exit N" and what it printed.

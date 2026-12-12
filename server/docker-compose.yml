@@ -19,6 +19,7 @@ services:
       - ./firebase-service-account.json:/app/firebase-service-account.json:ro
       - duou-claude:/claude # Claude Code's login, for My Claude
       - duou-models:/app/node_modules/@huggingface/transformers/.cache # the news embedding model
+      - ./downloads:/app/downloads:ro # app builds for install.sh, from app/build.sh release
     # SELinux (Fedora) otherwise blocks the Docker socket.
     security_opt: [label=disable]
 

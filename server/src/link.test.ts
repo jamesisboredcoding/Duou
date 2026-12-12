@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
 import { contextText } from "./chat.ts";
-import { computerAgent, describe, devicesTool, linkResult, openLink, parseDevice, pcBash, releaseComputers, startComputer, userStopped, whereText } from "./link.ts";
+import { computerAgent, describe, devicesTool, linkResult, openLink, parseDevice, pcBash, pcOpen, releaseComputers, startComputer, userStopped, whereText } from "./link.ts";
 
 test("parseDevice reads the app's device and guesses phone or PC from the system", () => {
   assert.deepEqual(parseDevice({ kind: "pc", os: "Linux", distro: "Fedora Linux 44", name: "fedora" }), {
@@ -87,5 +87,22 @@ test("computer use: the user's rule, Stop until the next message, commands on th
   } finally {
     pc.close();
     phone.close();
+  }
+});
+
+test("open_on_pc follows its own rule, asking every time on ask_first, and doesn't approve computer use", async () => {
+  const pc = fakeApp("u3");
+  let asked = 0;
+  try {
+    assert.match((await pcOpen("u3", "c3", { app: "Firefox" }, "never", async () => true)).text, /never/);
+    assert.match((await pcOpen("u3", "c3", { app: "Firefox" }, "ask_first", async () => (asked++, false))).text, /said no/);
+    assert.equal((await pcOpen("u3", "c3", { target: "https://tamo.lt" }, "ask_first", async () => (asked++, true))).error, false);
+    assert.equal(asked, 2);
+    assert.equal((await pcOpen("u3", "c3", {}, "just_do_it", async () => true)).error, true);
+    assert.equal(pc.sent.filter((e) => e.action === "open").length, 1);
+    assert.match((await startComputer("u3", "c3", undefined, "ask_first", async () => false, "t", () => {})).error!, /said no/);
+  } finally {
+    pc.close();
+    releaseComputers("c3");
   }
 });

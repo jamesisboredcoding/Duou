@@ -273,7 +273,10 @@ class _DesktopHomeState extends State<DesktopHome> {
         ],
         if (open.isNotEmpty) ...[
           const _Label('ON MY MIND'),
-          for (final t in open) ...[ThreadCard(t, onTap: () => _chat(chatId: t.chatId)), const SizedBox(height: 10)],
+          for (final t in open) ...[
+            ThreadCard(t, onTap: () => _chat(chatId: t.chatId), onDone: () => app.done(t).then((_) => _load())),
+            const SizedBox(height: 10),
+          ],
         ],
         if (empty && h != null)
           Padding(

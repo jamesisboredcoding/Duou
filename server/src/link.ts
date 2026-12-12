@@ -163,6 +163,18 @@ export async function pcBash(userId: string, chatId: string, cmd: string, timeou
   return { text: r.text || "(no output)", error: !r.ok };
 }
 
+/** Opens an app, a link or a file on the PC, without computer use. Its own rule, asked each time when it's ask_first. */
+export async function pcOpen(userId: string, chatId: string, input: { app?: string; target?: string }, rule: Rule, ask: Ask) {
+  const s = pickPc(userId, chatId);
+  if (!s) return { text: "Duou isn't open on a PC right now, so nothing opened. Ask the user to open it there.", error: true };
+  const what = [input.app, input.target].filter(Boolean).join(" with ");
+  if (!what) return { text: "Give app, target or both.", error: true };
+  if (rule === "never") return { text: "The user's rules say never to open things on their PC. It's in Settings → Permissions.", error: true };
+  if (rule === "ask_first" && !(await ask(`Open ${what} on your PC?`, what))) return { text: "The user said no. Nothing opened.", error: true };
+  const r = await command(s, { action: "open", app: input.app ?? "", target: input.target ?? "" });
+  return { text: r.text || (r.ok ? "Opened." : "That didn't open."), error: !r.ok };
+}
+
 /** Takes over a PC for this chat. Answers with its screen, or with why it can't. */
 export async function startComputer(userId: string, chatId: string, sessionId: string | undefined, rule: Rule, ask: Ask, task: string, step: (label: string) => void) {
   const s = pickPc(userId, chatId, sessionId);

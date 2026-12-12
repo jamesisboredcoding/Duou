@@ -51,6 +51,7 @@ export const DEFAULT_SETTINGS: Settings = {
     "Post publicly": "never",
     "Change or delete my files": "ask_first",
     "Use my computer": "ask_first",
+    "Open apps and links on my PC": "just_do_it",
   },
   quiet_from: "22:00",
   quiet_to: "07:00",

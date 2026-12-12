@@ -82,6 +82,10 @@ class _MemoryScreenState extends State<MemoryScreen> {
                                   (_) => context.mounted ? toast(context, 'Keeping "${t.title}" for good') : null,
                                   onError: (Object e) => context.mounted ? toast(context, '$e') : null,
                                 ),
+                            onDone: () => app.done(t).then(
+                                  (_) => context.mounted ? toast(context, 'Marked "${t.title}" done') : null,
+                                  onError: (Object e) => context.mounted ? toast(context, '$e') : null,
+                                ),
                             onTap: () => widget.embedded
                                 ? openDesktopChat(context, chatId: t.chatId)
                                 : Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(chatId: t.chatId))),
