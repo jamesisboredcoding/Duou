@@ -330,15 +330,6 @@ class _ChatScreenState extends State<ChatScreen> {
           backgroundColor: C.panel,
           body: Stack(
             children: [
-              // Nighttime: a small Duou peeks over a dark hill, so the chat itself stays dark.
-              if (C.night)
-                Positioned(
-                  top: top + 58,
-                  left: w / 2 - 85,
-                  width: 170,
-                  height: 120,
-                  child: Mascot(gaze: gaze, mood: mood, eyeScale: 0.45, shadow: false),
-                ),
               Positioned(
                 // At night a wider, flatter hill, so the chat column stays on it right to its edges.
                 top: top + (C.night ? 120 : 64),
@@ -347,7 +338,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 bottom: 0,
                 child: Hero(
                   tag: 'dome',
-                  child: Mascot(gaze: gaze, mood: mood, blank: C.night),
+                  child: C.night ? NightHill(gaze: gaze, mood: mood) : Mascot(gaze: gaze, mood: mood),
                 ),
               ),
               Column(

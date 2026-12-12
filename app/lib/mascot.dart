@@ -248,3 +248,25 @@ class _MascotPainter extends CustomPainter {
       o.eyeScale != eyeScale ||
       o.shadow != shadow;
 }
+
+/// Nighttime: a dark hill with a small Duou peeking over it, so dark screens stay dark. One piece, so it flies
+/// between Home and a chat as one (as the Hero 'dome') instead of the small Duou fading out on its own.
+class NightHill extends StatelessWidget {
+  const NightHill({super.key, this.gaze = Gaze.ahead, this.mood = Mood.neutral});
+  final Gaze gaze;
+  final Mood mood;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (context, box) => Stack(clipBehavior: Clip.none, children: [
+          Positioned(
+            top: -62,
+            left: box.maxWidth / 2 - 85,
+            width: 170,
+            height: 120,
+            child: Mascot(gaze: gaze, mood: mood, eyeScale: 0.45, shadow: false),
+          ),
+          Positioned.fill(child: Mascot(gaze: gaze, mood: mood, blank: true)),
+        ]),
+      );
+}

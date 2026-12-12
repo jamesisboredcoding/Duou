@@ -44,6 +44,19 @@ class DuouApp extends StatelessWidget {
           theme: duouTheme(),
           navigatorKey: navigator,
           home: const SplashScreen(),
+          // Android's buttons: no white scrim behind them, and icons that read on what's under them,
+          // the white dome by day and the dark hill at night.
+          builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+            value: SystemUiOverlayStyle(
+              statusBarColor: Colors.transparent,
+              statusBarIconBrightness: Brightness.light,
+              systemNavigationBarColor: Colors.transparent,
+              systemNavigationBarDividerColor: Colors.transparent,
+              systemNavigationBarContrastEnforced: false,
+              systemNavigationBarIconBrightness: C.night ? Brightness.light : Brightness.dark,
+            ),
+            child: child!,
+          ),
         ),
       );
 }

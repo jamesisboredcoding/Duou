@@ -77,8 +77,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final domeH = (MediaQuery.sizeOf(context).height * 0.26).clamp(170.0, 250.0) + pad.bottom;
 
+    final w = MediaQuery.sizeOf(context).width;
     return Scaffold(
-      backgroundColor: C.panel,
+      // Nighttime on the phone: dark, with Duou peeking over a dark hill as in a chat.
+      backgroundColor: C.night ? C.bg : C.panel,
       body: Column(
         children: [
           Padding(
@@ -205,10 +207,17 @@ class _HomeScreenState extends State<HomeScreen> {
                       listenable: session ?? parked,
                       builder: (_, _) => Stack(
                         children: [
-                          Positioned.fill(
+                          Positioned(
+                            // At night the same wide, flat hill as a chat's, lower so Duou has room to peek over it.
+                            top: C.night ? domeH * 0.5 : 0,
+                            left: C.night ? -w * 0.8 : 0,
+                            right: C.night ? -w * 0.8 : 0,
+                            bottom: 0,
                             child: Hero(
                               tag: 'dome',
-                              child: Mascot(mood: session?.busy ?? false ? Mood.thinking : Mood.neutral),
+                              child: C.night
+                                  ? NightHill(mood: session?.busy ?? false ? Mood.thinking : Mood.neutral)
+                                  : Mascot(mood: session?.busy ?? false ? Mood.thinking : Mood.neutral),
                             ),
                           ),
                           Positioned(

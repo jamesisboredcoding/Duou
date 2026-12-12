@@ -27,7 +27,7 @@ class LookSection extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(color: C.surface, borderRadius: BorderRadius.circular(20)),
-              child: Row(children: [
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 for (final (look, title, sub) in const [
                   (Look.auto, 'Auto', 'Follows the clock'),
                   (Look.day, 'Daytime', 'Always light'),
