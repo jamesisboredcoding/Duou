@@ -216,6 +216,11 @@ class DuouApi {
   /// What this Duou spent on models in the last 30 days, in US cents by brain. Owner only.
   Future<Map<String, dynamic>> spend() => _call('GET', '/spend');
   Future<Map<String, dynamic>> usage() => _call('GET', '/usage');
+
+  /// My Claude's login on the server (owner only): check it, start one (its link), and finish it with the code.
+  Future<Map<String, dynamic>> claudeLogin() => _call('GET', '/claude/login');
+  Future<String> startClaudeLogin() async => '${(await _call('POST', '/claude/login'))['url']}';
+  Future<Map<String, dynamic>> finishClaudeLogin(String code) => _call('POST', '/claude/login/code', {'code': code});
   Future<Map<String, dynamic>> me() => _call('GET', '/me');
   Future<Map<String, dynamic>> memory() => _call('GET', '/memory');
   Future<Map<String, dynamic>> saveSettings(Map<String, dynamic> patch) => _call('PUT', '/settings', patch);

@@ -104,7 +104,7 @@ Open Duou and create your account with the email you put in `DUOU_OWNER_EMAIL`.
 <details>
 <summary><b>More setup:</b> My Claude, notifications, forgotten passwords</summary>
 
-- **My Claude:** log in once with `docker compose exec server bin/claude-login auth login`.
+- **My Claude:** log in from Settings → Brain → My Claude login: sign in to Claude in any browser and paste back the code.
 - **Notifications:** free, through Firebase Cloud Messaging. See [server/README.md](server/README.md#notifications-free-firebase-cloud-messaging).
 - **Forgot your password:** `docker compose exec server bin/set-password you@example.com` sets a new one.
 - **Just one app:** `app/build.sh pc` or `app/build.sh apk` builds it locally without publishing.

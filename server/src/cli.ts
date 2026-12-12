@@ -59,6 +59,35 @@ export async function cliJson(o: { system: string; input: string; schema: Record
   return { text: r.content.map((b) => b.text).join("") || "{}", cents: r.cost_usd * 100 };
 }
 
+/** Whether Claude Code here is logged in to the owner's subscription, and until when. */
+export async function claudeLogin() {
+  const s = await claude.auth.status().catch(() => ({}) as Record<string, unknown>);
+  return { logged_in: s.loggedIn === true, plan: s.subscriptionType ?? null, expires: s.loginExpiresAt ?? null };
+}
+
+// One login at a time, started from Settings: the owner opens its URL in any browser and sends back the code.
+let pendingLogin: ReturnType<typeof claude.auth.loginHeadless> | null = null;
+const within = <T>(p: Promise<T>, ms: number, what: string) =>
+  Promise.race([p, new Promise<never>((_, no) => setTimeout(() => no(new Error(what)), ms))]);
+
+export async function startClaudeLogin() {
+  pendingLogin?.cancel();
+  const l = (pendingLogin = claude.auth.loginHeadless());
+  l.done.catch(() => {}).finally(() => pendingLogin === l && (pendingLogin = null));
+  setTimeout(() => pendingLogin === l && l.cancel(), 10 * 60_000).unref(); // a login left half-done ends on its own
+  return { url: await within(l.getUrl(), 20_000, "Claude Code didn't give a login link. Is it installed in the server?") };
+}
+
+export async function finishClaudeLogin(code: string) {
+  const l = pendingLogin;
+  if (!l) throw new Error("Start the login again: that one ended.");
+  l.sendCode(code);
+  await within(l.done, 60_000, "Claude Code didn't confirm the login. Try again.").catch((e: Error) => {
+    throw new Error(/exited with code/.test(e.message) ? "That code didn't work. Start again and paste the newest one." : e.message);
+  });
+  return claudeLogin();
+}
+
 /** The subscription's 5-hour and weekly limits, from Claude Code's /usage (no model call). */
 export const subscriptionUsage = () => claude.usage();
 

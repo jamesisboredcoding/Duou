@@ -11,7 +11,7 @@ import { authorize, mergeSettings, migrate, ownerJobs, ownsChat, settings, sql, 
 import { addAccount, deleteAccount, listAccounts, startMailWatch } from "./mail.ts";
 import { news, startPolling } from "./news.ts";
 import { OPENAI_MODEL } from "./openai.ts";
-import { mcp, subscriptionUsage } from "./cli.ts";
+import { claudeLogin, finishClaudeLogin, mcp, startClaudeLogin, subscriptionUsage } from "./cli.ts";
 import { linkResult, openLink, parseDevice, userStopped } from "./link.ts";
 import { addDevice, notify } from "./push.ts";
 import { startSchedule } from "./schedule.ts";
@@ -245,6 +245,21 @@ const route = async (req: IncomingMessage, res: ServerResponse) => {
     const rows = await sql()<{ brain: string; cents: number }[]>`
       select brain, sum(cents)::float8 as cents from spend where at > now() - interval '30 days' group by brain`;
     return json(res, 200, Object.fromEntries(rows.map((r) => [r.brain, r.cents])));
+  }
+  // My Claude's login, from Settings: no docker compose exec needed. Owner only, like the subscription itself.
+  if (url.pathname === "/claude/login" || url.pathname === "/claude/login/code") {
+    if (!user.owner) return json(res, 403, { error: "Only the owner's Claude login is on this server" });
+    try {
+      if (method === "GET" && url.pathname === "/claude/login") return json(res, 200, await claudeLogin());
+      if (method === "POST" && url.pathname === "/claude/login") return json(res, 200, await startClaudeLogin());
+      if (method === "POST") {
+        const code = (str((await readJson(req)).code) ?? "").trim();
+        if (!code || code.length > 500) return json(res, 400, { error: "Paste the code Claude showed you" });
+        return json(res, 200, await finishClaudeLogin(code));
+      }
+    } catch (e) {
+      return json(res, 502, { error: e instanceof Error ? e.message : "The login failed" });
+    }
   }
   if (method === "GET" && url.pathname === "/usage") {
     if (!user.owner) return json(res, 403, { error: "Only the owner's Claude login is on this server" });

@@ -16,6 +16,7 @@ import 'email.dart';
 import 'look.dart';
 import 'secrets.dart';
 import '../desktop/pc_prefs.dart';
+import '../phone.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, this.embedded = false});
@@ -240,6 +241,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 ),
                             ],
                           ),
+                          if (app.owner) const _ClaudeLogin(),
                           if (app.owner && app.brain == 'claude_subscription') const _SubscriptionUsage(),
                           if (app.owner) ...[
                             const SectionTitle('AI spend', sub: 'Last 30 days, for everyone on this Duou, at list prices.'),
@@ -642,6 +644,114 @@ class _SpendState extends State<_Spend> {
           );
         },
       ),
+    ],
+  );
+}
+
+/// My Claude's login on the server, from here: Duou gives Claude's sign-in link, you sign in in any browser
+/// and paste back the code it shows. No terminal on the server needed.
+class _ClaudeLogin extends StatefulWidget {
+  const _ClaudeLogin();
+
+  @override
+  State<_ClaudeLogin> createState() => _ClaudeLoginState();
+}
+
+class _ClaudeLoginState extends State<_ClaudeLogin> {
+  late Future<Map<String, dynamic>> _status = ai.claudeLogin();
+  bool _busy = false;
+
+  Future<void> _logIn() async {
+    setState(() => _busy = true);
+    try {
+      final url = await ai.startClaudeLogin();
+      await openLink(url);
+      if (!mounted) return;
+      final code = await showDialog<String>(context: context, builder: (_) => _CodeDialog(url));
+      if (code == null || code.trim().isEmpty) return;
+      final s = ai.finishClaudeLogin(code.trim());
+      setState(() => _status = s);
+      await s;
+      if (mounted) toast(context, 'My Claude is logged in');
+    } on Exception catch (e) {
+      if (mounted) toast(context, e is ApiError ? e.message : '$e');
+      setState(() => _status = ai.claudeLogin());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  static const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 10),
+    child: SectionCard(
+      children: [
+        FutureBuilder(
+          future: _status,
+          builder: (context, snap) {
+            final s = snap.data;
+            final on = s?['logged_in'] == true;
+            final until = DateTime.tryParse('${s?['expires']}')?.toLocal();
+            final plan = s?['plan'] is String ? ' (${'${s!['plan']}'[0].toUpperCase()}${'${s['plan']}'.substring(1)})' : '';
+            return RowTile(
+              icon: on ? Icons.verified_rounded : Icons.login_rounded,
+              title: 'My Claude login',
+              subtitle: snap.hasError
+                  ? 'Couldn\'t check it: ${snap.error}'
+                  : s == null
+                  ? 'Checking…'
+                  : on
+                  ? 'Logged in$plan${until == null ? '' : ' until ${until.day} ${_months[until.month - 1]}'}'
+                  : 'Not logged in, so My Claude can\'t run',
+              trailing: DButton(_busy ? 'One moment' : (on ? 'Log in again' : 'Log in'), onTap: _busy ? null : _logIn),
+            );
+          },
+        ),
+      ],
+    ),
+  );
+}
+
+class _CodeDialog extends StatefulWidget {
+  const _CodeDialog(this.url);
+  final String url;
+
+  @override
+  State<_CodeDialog> createState() => _CodeDialogState();
+}
+
+class _CodeDialogState extends State<_CodeDialog> {
+  final _code = TextEditingController();
+
+  @override
+  void dispose() {
+    _code.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Log in to Claude'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Sign in on the page that just opened, then paste the code Claude shows you here.', style: body(15, color: C.body)),
+        const SizedBox(height: 6),
+        TextButton(onPressed: () => openLink(widget.url), child: const Text('Open the page again')),
+        TextField(
+          controller: _code,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'Code'),
+          onSubmitted: (v) => Navigator.pop(context, v),
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+      TextButton(onPressed: () => Navigator.pop(context, _code.text), child: const Text('Log in')),
     ],
   );
 }
