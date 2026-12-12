@@ -112,7 +112,8 @@ class _DesktopHomeState extends State<DesktopHome> {
     return ClipRRect(
       borderRadius: BorderRadius.circular(28),
       child: ColoredBox(
-        color: C.panel,
+        // Nighttime: dark, with Duou peeking over a dark hill, as on the phone.
+        color: C.night ? C.bg : C.panel,
         child: LayoutBuilder(
           builder: (context, box) {
             // Low enough to leave the brief room, high enough that the eyes clear the message box.
@@ -177,11 +178,11 @@ class _DesktopHomeState extends State<DesktopHome> {
                 ),
                 // The dome is much wider than the panel, so only its gentle top shows.
                 Positioned(
-                  left: -box.maxWidth * 0.4,
-                  right: -box.maxWidth * 0.4,
-                  top: domeTop,
+                  left: -box.maxWidth * (C.night ? 0.8 : 0.4),
+                  right: -box.maxWidth * (C.night ? 0.8 : 0.4),
+                  top: C.night ? domeTop + 90 : domeTop,
                   bottom: 0,
-                  child: const Mascot(eyeScale: 1.3),
+                  child: C.night ? const NightHill() : const Mascot(eyeScale: 1.3),
                 ),
                 Positioned(
                   bottom: 28,
