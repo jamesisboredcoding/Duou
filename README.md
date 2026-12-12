@@ -98,6 +98,9 @@ Install it on the phone, open Duou and create your account with the email you pu
 
 - **Away from home:** put the server behind a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)
   pointing at `localhost:8787`, and build with `DUOU_API=https://duou.yourdomain.com ./dev.sh apk`.
+- **Apps for every device:** `DUOU_API=https://duou.yourdomain.com DUOU_RELEASE_TO=you@server:Duou/server/downloads app/build.sh release`
+  builds the PC and phone apps and puts them on the server. Then on any Linux PC, `curl -fsSL https://duou.yourdomain.com/install.sh | bash`
+  installs or updates the PC app with its app menu entry, and gets the phone app onto a phone plugged in over USB (or prints its download link).
 - **My Claude:** log in once inside the server container with `docker compose exec server bin/claude-login auth login`.
 - **Forgot your password:** `docker compose exec server bin/set-password you@example.com` sets a new one.
 - **Notifications:** see [server/README.md](server/README.md#notifications-free-firebase-cloud-messaging).
@@ -144,6 +147,7 @@ Everything lives in `server/.env`:
 app/        Flutter app (Android; iOS is untested)
   lib/        screens, the mascot, answer blocks, the API client
   dev.sh      run, hot reload, or build an APK
+  build.sh    build the PC app or the APK, or release both for install.sh
 server/     Node.js + TypeScript, no framework
   src/        tool loop (chat.ts), tools and prompt (agent.ts), brains (cli.ts, openai.ts),
               placeholders (vault.ts), news, Home brief, reminders, push
