@@ -19,7 +19,8 @@ Future<({bool ok, String text})> onPhone(Map<String, dynamic> args) async {
 String? sourceUrl(String name, String meta) {
   final url = RegExp(r'https?://[^\s]+').firstMatch('$meta $name')?[0];
   if (url != null) return url;
-  return RegExp(r'^[\w-]+(\.[\w-]+)+$').hasMatch(name.trim()) ? 'https://${name.trim().toLowerCase()}' : null;
+  // A host, maybe with a path: krillion.io, nytimes.com/svc/wordle.
+  return RegExp(r'^[\w-]+(\.[\w-]+)*\.[a-z]{2,}(/\S*)?$', caseSensitive: false).hasMatch(name.trim()) ? 'https://${name.trim()}' : null;
 }
 
 /// Opens a web link in the browser: xdg-open on the PC, the phone's browser on Android.

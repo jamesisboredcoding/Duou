@@ -57,18 +57,19 @@ EOF
 
 install_phone() {
   local url="$SERVER/download/duou.apk"
-  if command -v adb >/dev/null && adb get-state >/dev/null 2>&1; then
+  # Over USB first, when adb is here and a phone is plugged in with USB debugging on.
+  if command -v adb >/dev/null && [ "$(adb get-state 2>/dev/null)" = device ]; then
     say "Downloading the phone app"
     curl -fL --progress-bar "$url" -o "$tmp/duou.apk"
-    if adb install -r "$tmp/duou.apk" 2>/dev/null; then say "Installed on $(adb shell getprop ro.product.model | tr -d '\r')"; return; fi
-    # Some phones (Xiaomi) refuse installs over USB: put it in Downloads to tap.
-    adb push "$tmp/duou.apk" /sdcard/Download/duou.apk >/dev/null
-    say "The phone wouldn't take a USB install, so it's in its Download folder: open duou.apk there to install or update."
+    say "Installing over USB on $(adb shell getprop ro.product.model | tr -d '\r')"
+    if adb install -r "$tmp/duou.apk"; then say "Installed. Open Duou on the phone."; return; fi
+    say "The phone refused the USB install (some, like Xiaomi, block it)."
   else
-    say "On your Android phone, open this link and install the file it downloads:"
-    echo "    $url"
-    command -v qrencode >/dev/null && qrencode -t ansiutf8 "$url" || true
+    say "No phone on USB (plug one in with USB debugging on to install from here)."
   fi
+  say "On your Android phone, open this link and install the file it downloads:"
+  echo "    $url"
+  command -v qrencode >/dev/null && qrencode -t ansiutf8 "$url" || true
 }
 
 if [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ]; then
