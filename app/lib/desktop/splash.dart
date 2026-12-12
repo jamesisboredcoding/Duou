@@ -11,7 +11,9 @@ import 'window_frame.dart';
 /// and the sparkles pop, then it fades into [next]. About 1.8 s, the same feel as the phone's splash.
 class DesktopSplash extends StatefulWidget {
   const DesktopSplash({super.key, required this.next});
-  final Widget next;
+
+  /// What comes after, once it has loaded what it shows (the splash stays up until then).
+  final Future<Widget> next;
 
   @override
   State<DesktopSplash> createState() => _DesktopSplashState();
@@ -22,11 +24,11 @@ class _DesktopSplashState extends State<DesktopSplash> with TickerProviderStateM
   late final _loop = AnimationController(vsync: this, duration: const Duration(milliseconds: 3200))..repeat();
 
   Future<void> _go() async {
-    await Future<void>.delayed(const Duration(milliseconds: 400));
+    final (next, _) = await (widget.next, Future<void>.delayed(const Duration(milliseconds: 400))).wait;
     if (!mounted) return;
     Navigator.of(context).pushReplacement(PageRouteBuilder(
       transitionDuration: const Duration(milliseconds: 500),
-      pageBuilder: (_, _, _) => widget.next,
+      pageBuilder: (_, _, _) => next,
       transitionsBuilder: (_, a, _, child) => FadeTransition(opacity: a, child: child),
     ));
   }

@@ -28,14 +28,17 @@ const _months = [
 /// Desktop Home, after the Desktop page in duou.jdb: a sidebar, the brief on cobalt with the mascot rising
 /// under it, and what needs you on the right. Same data as the phone's Home.
 class DesktopHome extends StatefulWidget {
-  const DesktopHome({super.key});
+  const DesktopHome({super.key, this.initial});
+
+  /// Home as the splash already loaded it, so it opens full instead of empty.
+  final HomeData? initial;
 
   @override
   State<DesktopHome> createState() => _DesktopHomeState();
 }
 
 class _DesktopHomeState extends State<DesktopHome> {
-  HomeData? _home;
+  late HomeData? _home = widget.initial;
   String? _error;
   final _composer = TextEditingController();
   late final _life = AppLifecycleListener(onResume: _load);
@@ -44,7 +47,7 @@ class _DesktopHomeState extends State<DesktopHome> {
   void initState() {
     super.initState();
     _life;
-    _load();
+    if (_home == null) _load();
   }
 
   @override

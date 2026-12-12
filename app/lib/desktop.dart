@@ -32,9 +32,19 @@ Future<void> main(List<String> args) async {
         debugShowCheckedModeBanner: false,
         theme: duouTheme(),
         navigatorKey: navigator,
-        home: DesktopSplash(next: signedIn ? const DesktopHome() : const DesktopSignIn()),
+        home: DesktopSplash(next: signedIn ? _loadedHome() : Future.value(const DesktopSignIn())),
         builder: (context, child) => ComputerUseSign(child: child!),
       ),
     ),
   );
+}
+
+/// Home with its brief and threads loaded, for the splash to wait on; at most 10 s, then Home loads on its own.
+Future<Widget> _loadedHome() async {
+  try {
+    final (home, _) = await (ai.home(), app.load()).wait.timeout(const Duration(seconds: 10));
+    return DesktopHome(initial: home);
+  } on Object {
+    return const DesktopHome(); // offline or slow: it shows its own state and retries
+  }
 }
