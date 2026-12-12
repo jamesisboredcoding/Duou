@@ -20,11 +20,12 @@ ask() { # ask "question" default(y/n): reads the terminal even when piped from c
 latest=$(curl -fsS "$SERVER/download/version" 2>/dev/null || echo "")
 [ -n "$latest" ] || { echo "No Duou builds on $SERVER yet: run app/build.sh release first."; exit 1; }
 installed=$(cat "$APP_DIR/version" 2>/dev/null || echo "none")
+v="?v=${latest%% *}" # the build in every link, so no cache in between can hand out an older one
 say "Duou on $SERVER: latest build $latest, this PC has $installed"
 
 install_pc() {
   say "Downloading the PC app"
-  curl -fL --progress-bar "$SERVER/download/duou-linux-x64.tar.gz" -o "$tmp/duou.tar.gz"
+  curl -fL --progress-bar "$SERVER/download/duou-linux-x64.tar.gz$v" -o "$tmp/duou.tar.gz"
   mkdir -p "$tmp/new" && tar -xzf "$tmp/duou.tar.gz" -C "$tmp/new"
   [ -x "$tmp/new/duou" ] || { echo "The download doesn't look like Duou. Nothing changed."; return 1; }
   # Swap the whole folder, so no file from an older build is left behind.
@@ -56,7 +57,7 @@ EOF
 }
 
 install_phone() {
-  local url="$SERVER/download/duou.apk"
+  local url="$SERVER/download/duou.apk$v"
   # Over USB first, when adb is here and a phone is plugged in with USB debugging on.
   if command -v adb >/dev/null && [ "$(adb get-state 2>/dev/null)" = device ]; then
     say "Downloading the phone app"

@@ -164,7 +164,8 @@ const route = async (req: IncomingMessage, res: ServerResponse) => {
     if (!/^[\w.:-]+$/.test(host)) return json(res, 400, { error: "bad host" });
     const proto = req.headers["x-forwarded-proto"] === "http" || /^(localhost|127\.|192\.168\.)/.test(host) ? "http" : "https";
     // The phone app's link as a QR code to scan, drawn here so the PC needs nothing extra.
-    const qr = await QRCode.toString(`${proto}://${host}/download/duou.apk`, { type: "terminal", small: true });
+    const build = (await readFile(join(DOWNLOADS, "version"), "utf8").catch(() => "")).split(" ")[0]?.trim() ?? "";
+    const qr = await QRCode.toString(`${proto}://${host}/download/duou.apk?v=${build}`, { type: "terminal", small: true });
     const script = (await readFile(new URL("../bin/install.sh", import.meta.url), "utf8")).replaceAll("__SERVER__", `${proto}://${host}`).replace("__QR__", qr.trimEnd());
     return void res.writeHead(200, { "content-type": "text/x-shellscript; charset=utf-8" }).end(script);
   }
@@ -173,7 +174,8 @@ const route = async (req: IncomingMessage, res: ServerResponse) => {
     const file = join(DOWNLOADS, download[1]!);
     const size = await stat(file).then((s) => s.size).catch(() => -1);
     if (size < 0) return json(res, 404, { error: "Not released yet: run app/build.sh release" });
-    res.writeHead(200, { "content-type": download[1] === "version" ? "text/plain" : "application/octet-stream", "content-length": size });
+    // no-store: Cloudflare caches .apk files by default, and then hands out the build before last.
+    res.writeHead(200, { "content-type": download[1] === "version" ? "text/plain" : "application/octet-stream", "content-length": size, "cache-control": "no-store" });
     return void createReadStream(file).pipe(res);
   }
   // Claude Code calling Duou's tools mid-turn; the random token in the path is the turn's own key.
